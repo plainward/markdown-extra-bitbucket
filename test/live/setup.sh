@@ -138,7 +138,8 @@ curl -sf -u "$ADMIN" -X POST -H 'Content-Type: application/json' \
 work=$(mktemp -d)
 git -C "$work" init -q -b main
 cp "$HERE/fixture/README.md" "$work/README.md"
-git -C "$work" add README.md
+echo "no diagrams here" > "$work/plain.txt"
+git -C "$work" add README.md plain.txt
 git -C "$work" -c user.name=ci -c user.email=ci@example.com commit -qm "MarkdownX fixture"
 git -C "$work" push -q "http://admin:admin@${BB_URL#http://}/scm/test/test-markdown.git" main
 echo "::endgroup::"

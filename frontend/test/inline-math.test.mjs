@@ -22,3 +22,8 @@ test('text around math is kept in order', () => {
     { text: 'a ' }, { math: 'x', display: false }, { text: ' b ' }, { math: 'y', display: true }, { text: ' c' },
   ]);
 });
+
+test('a formula that is the whole text is found after hasInlineMath', () => {
+  assert.equal(hasInlineMath('$x$'), true);
+  assert.deepEqual(splitInlineMath('$x$'), [{ math: 'x', display: false }]);
+});

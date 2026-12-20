@@ -13,6 +13,7 @@ export function hasInlineMath(text) {
 
 /** Splits text into [{ text }] and [{ math, display }] parts, in order. */
 export function splitInlineMath(text) {
+  INLINE_MATH.lastIndex = 0;  // matchAll starts where the last test() stopped
   const parts = [];
   let last = 0;
   for (const m of text.matchAll(INLINE_MATH)) {

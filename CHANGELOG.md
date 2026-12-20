@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.9] — 2026-12-17
+
+Same code as 1.0.8. Atlassian Marketplace needs a unique version number per build, so the Bitbucket 10 JAR is released as 1.0.9 (`markdown-extra-1.0.9-bb10.jar`); Bitbucket 8.19–9.x stays on 1.0.8.
+
+## [1.0.8] — 2026-12-17
+
+### Security
+
+- Updated bundled libraries with known vulnerabilities: Mermaid 11.12.3 → 11.17.2, DOMPurify 3.4.16 → 3.5.1, KaTeX 0.16.28 → 0.16.47, PlantUML 1.2024.8 → 1.2026.10 (GHSA-hrvf-g648-rf3m).
+- Mermaid is now bundled from source, so it uses the same DOMPurify 3.5.1. The ready-made Mermaid file carries an older copy.
+- Known and not fixed: a low-severity KaTeX advisory (GHSA-238p-pmpm-9mq7, fixed in 0.18.2). It needs an existing prototype pollution on the page. MarkdownX renders with `trust: false`.
+
+### Changed
+
+- Mermaid and KaTeX are cached by the browser. Before, every page view downloaded them again (Mermaid is about 1 MB).
+- On repository, file, commit and pull request pages Mermaid is fetched into the browser cache in the background, so the first diagram opens faster. Skipped if Mermaid is turned off or the browser is set to save data.
+- A placeholder is shown while a diagram is being rendered, instead of its raw source. If rendering takes longer than 15 seconds, the source is shown again.
+- Within a Markdown document, Mermaid, PlantUML and math render side by side. Math and PlantUML do not wait for Mermaid.
+- New logo. The vendor name is now SIA Plainward.
+
+### Fixed
+
+- If Mermaid could not be loaded, PlantUML and math on the same page did not render either. Now they do, and the Mermaid source stays readable with an error under it.
+- Dollar signs inside PlantUML diagrams and highlighted code are no longer treated as math.
+- A paragraph that consists of a single inline formula is rendered.
+- If Bitbucket moves or changes a diagram block while it is being rendered, the current content is shown.
+- A server or library that does not answer no longer blocks the other diagrams on the page.
+
 ## [1.0.7] — 2026-10-25
 
 Same code as 1.0.6. Atlassian Marketplace needs a unique version number per build, so the Bitbucket 10 JAR is released as 1.0.7 (`markdown-extra-1.0.7-bb10.jar`); Bitbucket 8.19–9.x stays on 1.0.6.

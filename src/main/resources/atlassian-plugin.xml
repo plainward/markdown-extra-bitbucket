@@ -2,7 +2,7 @@
     <plugin-info>
         <description>Enhanced Markdown rendering for Bitbucket Data Center: Mermaid diagrams, PlantUML, and LaTeX math.</description>
         <version>${project.version}</version>
-        <vendor name="Plainward Software" url="https://plainward.com"/>
+        <vendor name="SIA Plainward" url="https://plainward.com"/>
         <param name="plugin-icon">images/pluginIcon.png</param>
         <param name="plugin-logo">images/pluginLogo.png</param>
         <param name="atlassian-data-center-compatible">true</param>

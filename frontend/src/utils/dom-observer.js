@@ -15,6 +15,8 @@ const MARKDOWN_SELECTORS = [
   '[data-testid="RenderedContent"]', // Newer BB versions
 ];
 
+const DIAGRAM_CODE = 'pre > code[class*="language-"], pre > code[data-language]';
+
 export class DomObserver {
   constructor(callback, options = {}) {
     this._callback = callback;
@@ -42,22 +44,28 @@ export class DomObserver {
     this._observer = new MutationObserver((mutations) => {
       let hasRelevant = false;
       for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            hasRelevant = true;
-            break;
-          }
+        // Text put into a code block that was already on the page
+        const target = mutation.target.nodeType === Node.ELEMENT_NODE ? mutation.target : mutation.target.parentElement;
+        if (target && target.closest(DIAGRAM_CODE)) {
+          this._scheduleScan(0);
+          return;
         }
-        if (hasRelevant) break;
+        for (const node of mutation.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.matches(DIAGRAM_CODE) || node.querySelector(DIAGRAM_CODE)) {
+            this._scheduleScan(0);  // before the source is painted, if possible
+            return;
+          }
+          hasRelevant = true;
+        }
       }
-      if (hasRelevant) {
-        this._debouncedScan();
-      }
+      if (hasRelevant) this._scheduleScan(this._debounceMs);
     });
 
     this._observer.observe(document.body, {
       childList: true,
       subtree: true,
+      characterData: true,
     });
   }
 
@@ -72,10 +80,18 @@ export class DomObserver {
     }
   }
 
-  _debouncedScan() {
-    if (this._timer) clearTimeout(this._timer);
-    this._log('mutation detected, debouncing scan...');
-    this._timer = setTimeout(() => this._scanExisting(), this._debounceMs);
+  // Further changes do not push a planned scan back, so a busy page cannot postpone it forever.
+  _scheduleScan(delay) {
+    const due = performance.now() + delay;
+    if (this._timer) {
+      if (this._due <= due) return;
+      clearTimeout(this._timer);
+    }
+    this._due = due;
+    this._timer = setTimeout(() => {
+      this._timer = null;
+      this._scanExisting();
+    }, delay);
   }
 
   _scanExisting() {
@@ -89,9 +105,8 @@ export class DomObserver {
       if (isNew) {
         this._log(`  NEW container: <${tag}>, dims=${container.offsetWidth}x${container.offsetHeight}, children=${container.childElementCount}`);
         this._processedNodes.add(container);
-        this._callback(container);
       }
-      // Also check for dynamically added content inside already-processed containers
+      // Also covers content added later to a container seen before
       this._callback(container);
     }
     // Also scan the entire document for code blocks that might be outside known containers

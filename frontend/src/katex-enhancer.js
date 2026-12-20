@@ -4,65 +4,49 @@
  * renders them using KaTeX.
  */
 
-import { createScript } from './utils/csp.js';
+import { loadLibrary, loadStylesheet } from './utils/library.js';
 import { hasInlineMath, splitInlineMath } from './utils/inline-math.mjs';
 import { addSourceToggle } from './utils/source-toggle.js';
 
-let katexLoaded = false;
+const RETRY_AFTER_MS = 30000;
+
 let katexLoading = null;
 const processedBlocks = new WeakSet();
 
-function getContextPath() {
-  return (typeof AJS !== 'undefined' && AJS.contextPath) ? AJS.contextPath() : '';
-}
-
-async function loadKaTeX() {
-  if (katexLoaded) return window.katex;
-  if (katexLoading) return katexLoading;
-
-  katexLoading = new Promise((resolve, reject) => {
-    const ctx = getContextPath();
-    // Load CSS
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = ctx +
-      '/download/resources/com.plainward.bitbucket.markdown-extra:katex-lib/katex.min.css';
-    document.head.appendChild(link);
-
-    // Load JS
-    const script = createScript(document, ctx +
-      '/download/resources/com.plainward.bitbucket.markdown-extra:katex-lib/katex.min.js');
-    script.onload = () => {
-      if (window.katex) {
-        katexLoaded = true;
-        resolve(window.katex);
-      } else {
-        reject(new Error('KaTeX not found on window'));
-      }
-    };
-    script.onerror = reject;
-    document.head.appendChild(script);
-  });
-
+function loadKaTeX() {
+  if (!katexLoading) {
+    // Without its styles KaTeX output is unreadable, so both are needed.
+    katexLoading = Promise.all([
+      loadLibrary(document, 'katex-lib', 'katex.min.js', 'katex'),
+      loadStylesheet(document, 'katex-lib', 'katex.min.css'),
+    ]).then(() => window.katex);
+    // Try again later, but not on every change of the page.
+    katexLoading.catch(() => setTimeout(() => { katexLoading = null; }, RETRY_AFTER_MS));
+  }
   return katexLoading;
 }
 
+/** Resolves to true if a block has changed in the meantime and needs another pass. */
 export async function enhanceMath(container) {
   // Process ```math code blocks
   const codeBlocks = container.querySelectorAll(
     'pre > code.language-math, pre > code[class*="language-math"], pre > code[data-language="math"]'
   );
 
+  let changed = false;
   for (const codeEl of codeBlocks) {
     const preEl = codeEl.parentElement;
-    if (processedBlocks.has(preEl)) continue;
-    processedBlocks.add(preEl);
-
     const source = codeEl.textContent.trim();
-    if (!source) continue;
+    if (!source || processedBlocks.has(preEl)) continue;
+    processedBlocks.add(preEl);
 
     try {
       const katex = await loadKaTeX();
+      if (codeEl.parentElement !== preEl || codeEl.textContent.trim() !== source) {
+        processedBlocks.delete(preEl);
+        changed = changed || preEl.isConnected;
+        continue;
+      }
       const wrapper = document.createElement('div');
       wrapper.className = 'markdownx-math-block';
       katex.render(source, wrapper, {
@@ -87,10 +71,10 @@ export async function enhanceMath(container) {
     acceptNode(node) {
       // Skip text inside code/pre/script/style elements and already-rendered math
       const parent = node.parentElement;
-      if (parent && /^(code|pre|script|style|textarea)$/i.test(parent.tagName)) {
+      if (parent && parent.closest('code, pre, script, style, textarea')) {
         return NodeFilter.FILTER_REJECT;
       }
-      if (parent && parent.closest('.markdownx-math-inline, .markdownx-math-block, .katex')) {
+      if (parent && parent.closest('.markdownx-math-inline, .markdownx-math-block, .katex, .markdownx-mermaid-diagram, .markdownx-plantuml-diagram, .markdownx-pending')) {
         return NodeFilter.FILTER_REJECT;
       }
       // Must contain $...$
@@ -107,7 +91,7 @@ export async function enhanceMath(container) {
     textNodes.push(node);
   }
 
-  if (textNodes.length === 0) return;
+  if (textNodes.length === 0) return changed;
   const katex = await loadKaTeX();
 
   for (const textNode of textNodes) {
@@ -126,6 +110,7 @@ export async function enhanceMath(container) {
           katex.render(mathSource, el, {
             displayMode: isDisplay,
             throwOnError: false,
+            trust: false,
           });
         } catch {
           el.textContent = isDisplay ? `$$${mathSource}$$` : `$${mathSource}$`;
@@ -137,4 +122,5 @@ export async function enhanceMath(container) {
     }
     textNode.replaceWith(frag);
   }
+  return changed;
 }

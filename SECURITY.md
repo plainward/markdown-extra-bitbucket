@@ -40,6 +40,6 @@ Out of scope:
 - Issues in Bitbucket Data Center itself (report those to Atlassian).
 - Issues in third-party libraries we bundle (please report upstream; we will update our bundle).
 - Social-engineering attacks on maintainers.
-- Denial-of-service via deliberately pathological Mermaid/PlantUML/LaTeX input from authorized users with diagram-embedding permission.
+- Slow rendering in the browser caused by deliberately complex Mermaid or LaTeX input. Ways around the server-side PlantUML limits are in scope.
 
 Thanks for helping keep MarkdownX users safe.

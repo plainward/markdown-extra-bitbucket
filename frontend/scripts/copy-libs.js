@@ -19,10 +19,17 @@ function copyFile(src, destDir, destName) {
   }
 }
 
-console.log('Copying mermaid.js...');
-// Mermaid provides a pre-built bundle
-const mermaidSrc = path.resolve(__dirname, '../node_modules/mermaid/dist/mermaid.min.js');
-copyFile(mermaidSrc, path.join(STATIC_LIB, 'mermaid'));
+console.log('Bundling mermaid.js...');
+// Built here, not copied: the ready-made mermaid.min.js carries its own, older
+// DOMPurify. This way Mermaid gets the version pinned in package-lock.json.
+require('esbuild').buildSync({
+  stdin: { contents: "import mermaid from 'mermaid'; window.mermaid = mermaid;", resolveDir: __dirname },
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  legalComments: 'eof',
+  outfile: path.join(STATIC_LIB, 'mermaid', 'mermaid.min.js'),
+});
 
 console.log('Copying KaTeX...');
 const katexDir = path.resolve(__dirname, '../node_modules/katex/dist');

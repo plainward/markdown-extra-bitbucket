@@ -6,11 +6,12 @@
     "build:enhancer": "ENTRY=enhancer vite build",
     "build:css": "cp src/styles/markdownx.css ../src/main/resources/static/markdownx-enhancer/markdownx-min.css",
     "build:libs": "node scripts/copy-libs.js",
-    "build": "npm run build:enhancer && npm run build:css && npm run build:libs",
+    "build": "npm run build:libs && npm run build:enhancer && npm run build:css",
     "dev": "ENTRY=enhancer vite build --watch",
     "test": "node --test test/inline-math.test.mjs"
   },
   "devDependencies": {
+    "esbuild": "^0.21.5",
     "vite": "^5.4.0"
   },
   "dependencies": {

@@ -1,7 +1,8 @@
 // Live smoke test against a running Bitbucket seeded by setup.sh.
-// Usage: BB_URL=http://localhost:7990 node smoke.mjs
-import { chromium } from 'playwright';
-import { mkdirSync } from 'node:fs';
+// Usage: BB_URL=http://localhost:7990 [BROWSER=chromium|firefox|webkit] [BROWSER_PATH=...] node smoke.mjs
+import pw from 'playwright';
+const NAME = process.env.BROWSER || 'chromium';
+import { mkdirSync, readFileSync } from 'node:fs';
 
 const BB = process.env.BB_URL || 'http://localhost:7990';
 const OUT = process.env.OUT_DIR || 'live-results';
@@ -107,13 +108,17 @@ await check('PlantUML REST: sandbox blocks local file include', async () => {
 
 // ---------- Browser checks ----------
 
-const browser = await chromium.launch();
+const browser = await pw[NAME].launch({
+  executablePath: process.env.BROWSER_PATH || undefined,
+  ...(NAME === 'firefox' ? { firefoxUserPrefs: { 'dom.events.testing.asyncClipboard': true } } : {}),
+});
+console.log(NAME, browser.version());
 // Authenticate every browser request with basic auth rather than driving the
 // login form, whose markup differs between Bitbucket 8.x, 9.x and 10.x.
 const context = await browser.newContext({
   viewport: { width: 1400, height: 1000 },
   extraHTTPHeaders: ADMIN,
-  permissions: ['clipboard-read', 'clipboard-write'],
+  permissions: NAME === 'chromium' ? ['clipboard-read', 'clipboard-write'] : NAME === 'webkit' ? ['clipboard-read'] : [],
 });
 const page = await context.newPage();
 const dialogs = [];
@@ -219,6 +224,207 @@ async function checkRenderedPage(label, path) {
 
 await checkRenderedPage('file-view', '/projects/TEST/repos/test-markdown/browse/README.md');
 await checkRenderedPage('repo-browse', '/projects/TEST/repos/test-markdown/browse');
+
+// ---------- Loading, caching and failure checks ----------
+
+const README_PAGE = BB + '/projects/TEST/repos/test-markdown/browse';
+const PLAIN_PAGE = README_PAGE + '/plain.txt';
+const fixture = readFileSync(new URL('./fixture/README.md', import.meta.url), 'utf8');
+const mermaidSource = fixture.match(/^```mermaid\r?\n([\s\S]*?)^```/m)[1].trim();
+const pageErrors = [];
+
+// A separate context has an empty browser cache. Playwright turns the cache off for routed pages.
+async function withFreshPage(fn) {
+  const c = await browser.newContext({ viewport: { width: 1400, height: 1000 }, extraHTTPHeaders: ADMIN });
+  const p = await c.newPage();
+  p.on('pageerror', (e) => pageErrors.push(String(e)));
+  try {
+    return await fn(p, c);
+  } finally {
+    await c.close();
+  }
+}
+
+// Every request for mermaid.min.js of the page and its rendering frame, as the browser saw it
+const mermaidRequests = (p) => p.evaluate(() => {
+  const out = [];
+  const collect = (w) => {
+    for (const e of w.performance.getEntriesByType('resource')) {
+      if (e.name.includes('mermaid.min.js')) out.push({ url: e.name, type: e.initiatorType, transfer: e.transferSize, size: e.encodedBodySize });
+    }
+  };
+  collect(window);
+  for (const f of document.querySelectorAll('iframe')) {
+    try { collect(f.contentWindow); } catch { /* foreign frame */ }
+  }
+  return out;
+});
+const rendered = (p) => p.waitForFunction(() =>
+  [...document.querySelectorAll('.markdownx-mermaid-diagram > *')].some((e) => e.shadowRoot?.querySelector('svg')), null, { timeout: 60000 });
+const CACHED_URL = /\/s\/mdx[0-9a-f]{16}\/_\//;
+
+// WebKit has no <link rel=prefetch> and reports cached files with zero sizes.
+if (NAME !== 'webkit') await check('Mermaid is downloaded once, then taken from the browser cache', () => withFreshPage(async (p) => {
+  await p.goto(README_PAGE);
+  await rendered(p);
+  const first = await mermaidRequests(p);
+  assert(first.some((r) => r.transfer > 500_000), `first view did not download it: ${JSON.stringify(first)}`);
+  await p.goto(README_PAGE);
+  await rendered(p);
+  const second = await mermaidRequests(p);
+  assert(second.length > 0, 'mermaid.min.js was not requested');
+  for (const r of second) {
+    assert(CACHED_URL.test(r.url), `not the cached URL: ${r.url}`);
+    assert(r.size > 0 && r.transfer === 0, `downloaded again: ${JSON.stringify(r)}`);
+  }
+}));
+
+await check('cached files are the same for everyone', async () => {
+  const [{ url }] = await withFreshPage(async (p) => { await p.goto(README_PAGE); await rendered(p); return mermaidRequests(p); });
+  const get = async (headers) => {
+    const r = await fetch(url, { headers });
+    return { status: r.status, cache: r.headers.get('cache-control') || '', body: await r.text(), type: r.headers.get('content-type') || '' };
+  };
+  const [anon, alice, admin] = await Promise.all([get({}), get(ALICE), get(ADMIN)]);
+  assert(anon.status === 200 && /javascript/.test(anon.type), `anonymous: ${anon.status} ${anon.type}`);
+  assert(/max-age=31536000/.test(admin.cache), `cache-control: ${admin.cache}`);
+  assert(anon.body === alice.body && alice.body === admin.body, 'body depends on the user');
+});
+
+// WebKit has no <link rel=prefetch> and reports cached files with zero sizes.
+if (NAME !== 'webkit') await check('Mermaid is fetched in advance on a page without diagrams and then used', () => withFreshPage(async (p) => {
+  const [response] = await Promise.all([
+    p.waitForResponse((r) => r.url().includes('mermaid.min.js'), { timeout: 30000 }),
+    p.goto(PLAIN_PAGE),
+  ]);
+  assert(response.ok(), `prefetch answered ${response.status()}`);
+  await response.finished();
+  await p.goto(README_PAGE);
+  await rendered(p);
+  for (const r of await mermaidRequests(p)) assert(r.size > 0 && r.transfer === 0, `downloaded again: ${JSON.stringify(r)}`);
+}));
+
+await check('nothing is fetched in advance if Mermaid is off or the settings cannot be read', async () => {
+  const asked = (prepare) => withFreshPage(async (p) => {
+    let n = 0;
+    p.on('request', (r) => { if (r.url().includes('mermaid.min.js')) n++; });
+    if (prepare) await prepare(p);
+    await p.goto(PLAIN_PAGE);
+    await p.waitForTimeout(8000);
+    return n;
+  });
+  assert(await asked((p) => p.route('**/rest/markdownx/1.0/settings', (r) => r.fulfill({ status: 503, body: '' }))) === 0,
+    'fetched although the settings are unknown');
+  const set = (on) => http('/rest/markdownx/1.0/settings', { method: 'PUT', headers: json(ADMIN), body: JSON.stringify({ mermaidEnabled: on }) });
+  try {
+    assert((await set(false)).status === 200, 'cannot turn Mermaid off');
+    assert(await asked() === 0, 'fetched although Mermaid is turned off');
+  } finally {
+    await set(true);
+  }
+  const back = JSON.parse((await http('/rest/markdownx/1.0/settings', { headers: json(ADMIN) })).text);
+  assert(back.mermaidEnabled === true && back.plantumlEnabled === true && back.mathEnabled === true, `settings not restored: ${JSON.stringify(back)}`);
+});
+
+await check('cached URL fails: the plain URL is used for scripts and styles', () => withFreshPage(async (p) => {
+  const refused = new Set();
+  const plain = new Set();
+  const name = (r) => r.url().split('/').pop().split('?')[0];
+  await p.route(/\/s\/mdx[0-9a-f]+\//, (r) => { refused.add(name(r.request())); return r.abort(); });
+  p.on('response', (r) => { if (r.ok() && /markdown-extra:(mermaid|katex)-lib/.test(r.url())) plain.add(name(r)); });
+  await p.goto(README_PAGE);
+  await rendered(p);
+  await p.waitForSelector('.markdownx-math-block .katex', { timeout: 30000 });
+  for (const f of ['mermaid.min.js', 'katex.min.js', 'katex.min.css']) {
+    assert(refused.has(f), `cached URL of ${f} was not tried`);
+    assert(plain.has(f), `plain URL of ${f} was not used`);
+  }
+  assert(await p.evaluate(async () => (await document.fonts.load('16px KaTeX_Main')).length) > 0, 'KaTeX fonts not loaded');
+}));
+
+await check('PlantUML and math do not wait for Mermaid; if it cannot be loaded, its source stays readable', () => withFreshPage(async (p) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await p.route(/mermaid\.min\.js/, async (r) => { await gate; await r.abort(); });
+  try {
+    await p.goto(README_PAGE, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => document.querySelectorAll('.markdownx-plantuml-diagram svg').length >= 2
+      && document.querySelector('.markdownx-math-block .katex') && document.querySelector('.markdownx-pending'), null, { timeout: 12000 });
+  } finally {
+    release();
+  }
+  await p.waitForSelector('pre + .markdownx-mermaid-error', { timeout: 30000 });
+  const source = p.locator('pre:has(+ .markdownx-mermaid-error) > code');
+  assert(await source.isVisible(), 'source is hidden');
+  assert((await source.textContent()).trim() === mermaidSource, 'source was changed');
+  assert(await p.locator('.markdownx-pending').count() === 0, 'a placeholder was left on the page');
+}));
+
+// Bitbucket is a React application: it may move or refill a block while the diagram is on its way.
+const addPlantUml = (p, sources) => p.evaluate((all) => {
+  for (const [id, source] of Object.entries(all)) {
+    const pre = document.createElement('pre');
+    pre.id = id;
+    const code = document.createElement('code');
+    code.className = 'language-plantuml';
+    code.textContent = source;
+    pre.appendChild(code);
+    document.body.appendChild(pre);
+  }
+}, sources);
+
+await check('a block that is moved or changed during rendering is never lost', () => withFreshPage(async (p) => {
+  await p.goto(PLAIN_PAGE);
+  await p.waitForTimeout(2000);
+  const sent = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await p.route('**/rest/markdownx/1.0/plantuml/render', async (r) => {
+    sent.push(r.request().postDataJSON().source);
+    await gate;
+    await r.continue();
+  });
+  // All at once: they are rendered one after another, and the first one is held by the gate.
+  await addPlantUml(p, { moved: 'Moved -> Bob', changed: 'Old -> Bob', gone: 'Gone -> Bob' });
+  await p.waitForFunction(() => document.querySelectorAll('.markdownx-pending').length === 3, null, { timeout: 5000 });
+  await p.evaluate(() => {
+    window.movedPre = document.getElementById('moved');
+    window.movedPre.remove();
+    document.getElementById('gone').remove();
+    document.querySelector('#changed > code').textContent = 'New -> Bob';
+  });
+  release();
+  await p.waitForFunction(() => [...document.querySelectorAll('.markdownx-plantuml-diagram')].some((d) => d.textContent.includes('New')), null, { timeout: 20000 });
+  await p.evaluate(() => document.body.appendChild(window.movedPre));
+  await p.waitForFunction(() => [...document.querySelectorAll('.markdownx-plantuml-diagram')].some((d) => d.textContent.includes('Moved')), null, { timeout: 20000 });
+  const text = await p.evaluate(() => [...document.querySelectorAll('.markdownx-plantuml-diagram')].map((d) => d.textContent).join('|'));
+  assert(!text.includes('Old'), `outdated diagram on the page: ${text}`);
+  assert(!sent.some((s) => s.includes('Gone')), 'a removed block was still sent to the server');
+  assert(await p.locator('.markdownx-pending').count() === 0, 'a placeholder was left on the page');
+}));
+
+await check('a server that does not answer does not hide the source for long', () => withFreshPage(async (p) => {
+  await p.goto(PLAIN_PAGE);
+  await p.waitForTimeout(2000);
+  await p.route('**/rest/markdownx/1.0/plantuml/render', () => {});
+  await addPlantUml(p, { stuck: 'Stuck -> Bob' });
+  await p.waitForSelector('.markdownx-pending', { timeout: 5000 });
+  await p.waitForSelector('#stuck', { state: 'visible', timeout: 20000 });
+  await p.waitForSelector('#stuck + .markdownx-plantuml-error', { timeout: 25000 });
+}));
+
+await check('an empty block is rendered once it is filled in', () => withFreshPage(async (p) => {
+  await p.goto(PLAIN_PAGE);
+  await addPlantUml(p, { late: '' });
+  await p.waitForTimeout(2500);
+  await p.evaluate(() => { document.querySelector('#late > code').textContent = 'Late -> Bob'; });
+  await p.waitForFunction(() => document.querySelector('.markdownx-plantuml-diagram')?.textContent.includes('Late'), null, { timeout: 20000 });
+}));
+
+await check('no uncaught errors in the checks above', async () => {
+  const ours = pageErrors.filter((e) => /markdownx|mermaid|katex|plantuml/i.test(e));
+  assert(ours.length === 0, ours.join('\n'));
+});
 
 await check('admin menu shows translated label (i18n registered)', async () => {
   await page.goto(BB + '/admin');

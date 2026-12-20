@@ -3,20 +3,20 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Bitbucket Data Center](https://img.shields.io/badge/Bitbucket-Data%20Center%208.19%2B-0052cc.svg)](https://www.atlassian.com/software/bitbucket)
 
-Enhanced Markdown rendering for Bitbucket Data Center: **Mermaid** diagrams, **PlantUML** diagrams, and **LaTeX math** (KaTeX) — right inside the file browser, pull request diffs, commits, and READMEs.
+Enhanced Markdown rendering for Bitbucket Data Center: **Mermaid** diagrams, **PlantUML** diagrams, and **LaTeX math** (KaTeX) — right in READMEs and rendered Markdown files.
 
 ## Features
 
-- **Mermaid diagrams** — 20+ diagram types (flowcharts, sequence, class, state, ER, Gantt, pie, git-graph, mindmap, timeline, C4, Sankey, XY, etc.). Rendered client-side, loaded lazily.
+- **Mermaid diagrams** — 20+ diagram types (flowcharts, sequence, class, state, ER, Gantt, pie, git-graph, mindmap, timeline, C4, Sankey, XY, etc.). Rendered in the browser.
 - **PlantUML diagrams** — 15+ UML and non-UML diagram types. Rendered server-side to SVG.
 - **LaTeX math** — block (` ```math `) and inline (`$…$`, `$$…$$`) formulas via KaTeX.
 - **Mermaid themes** — default / dark / forest / neutral, selectable in plugin admin.
 
-All features run everywhere rendered Markdown appears: file view, file browser, pull request descriptions and diffs, commits, and compare views.
+Tested in the repository README and in the rendered view of a Markdown file. On Bitbucket 10, pull request descriptions and diffs show the diagram source instead of the diagram.
 
 ## Requirements
 
-- Bitbucket Data Center **8.19+** (tested on 8.19, targets 9.x and 10.x — see Compatibility below)
+- Bitbucket Data Center **8.19+** (tested on 8.19, 9.6 and 10.5)
 - Java 11+ (runtime, provided by Bitbucket)
 
 ## Installation
@@ -139,7 +139,7 @@ localStorage.removeItem('markdownx-debug');    // disable
 |--------------|--------|
 | 8.x (8.19+)  | Tested — default JAR |
 | 9.x          | Tested on 9.6 — default JAR |
-| 10.x         | Tested on 10.2 — `-bb10` JAR |
+| 10.x         | Tested on 10.5 — `-bb10` JAR |
 
 See [docker/COMPAT-TESTING.md](docker/COMPAT-TESTING.md) for the verification matrix.
 

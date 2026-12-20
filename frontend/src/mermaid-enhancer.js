@@ -9,8 +9,15 @@
  * Debug logging: localStorage.setItem('markdownx-debug', '1') and reload.
  */
 
-import { createScript } from './utils/csp.js';
+import { loadLibrary, prefetchLibrary } from './utils/library.js';
+import { takeBlocks } from './utils/pending.js';
+import { withTimeout } from './utils/timeout.js';
 import { addSourceToggle } from './utils/source-toggle.js';
+
+const FONTS_TIMEOUT_MS = 3000;
+const RENDER_TIMEOUT_MS = 30000;
+const RETRY_AFTER_MS = 30000;
+const RENDER_TIMEOUT = 'the diagram took too long to render';
 
 const processedBlocks = new WeakSet();
 const _debug = typeof localStorage !== 'undefined' && localStorage.getItem('markdownx-debug') === '1';
@@ -20,10 +27,6 @@ function log(msg, ...args) {
   if (!_debug) return;
   const elapsed = (performance.now() - t0).toFixed(1);
   console.log(`[Mermaid +${elapsed}ms] ${msg}`, ...args);
-}
-
-function getContextPath() {
-  return (typeof AJS !== 'undefined' && AJS.contextPath) ? AJS.contextPath() : '';
 }
 
 // --- Iframe-isolated Mermaid renderer ---
@@ -53,19 +56,14 @@ function getOrCreateRenderIframe(theme) {
     iframeDoc.head.appendChild(style);
 
     // The about:blank iframe inherits the page's CSP, so it needs the nonce too.
-    const script = createScript(iframeDoc, getContextPath() +
-      '/download/resources/com.plainward.bitbucket.markdown-extra:mermaid-lib/mermaid.min.js');
-    script.onload = () => {
-      const iframeMermaid = iframe.contentWindow.mermaid;
-      if (!iframeMermaid) {
-        reject(new Error('mermaid not found in iframe'));
-        return;
-      }
+    loadLibrary(iframeDoc, 'mermaid-lib', 'mermaid.min.js', 'mermaid').then(() => {
+      const iframeMermaid = iframe.contentWindow?.mermaid;
+      if (!iframeMermaid) throw new Error('the rendering frame was removed');
       const config = {
         startOnLoad: false,
         theme: theme,
-        // 'strict' disables click callbacks, javascript: links and raw HTML
-        // labels. The SVG ends up in the host page's Shadow DOM, which does not
+        // 'strict' disables click callbacks, javascript: links, event handlers
+        // and scripts in labels. Images and https links stay, as in Markdown. The SVG ends up in the host page's Shadow DOM, which does not
         // sandbox scripts, so anything looser is stored XSS for repo writers.
         securityLevel: 'strict',
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
@@ -77,56 +75,67 @@ function getOrCreateRenderIframe(theme) {
       renderIframe = iframe;
       renderIframeReady = null;
       resolve(iframe);
-    };
-    script.onerror = (e) => {
-      renderIframeReady = null;
+    }).catch((e) => {
+      // Do not ask the server again on every change of the page.
+      setTimeout(() => { renderIframeReady = null; }, RETRY_AFTER_MS);
+      iframe.remove();
       reject(e);
-    };
-    iframeDoc.head.appendChild(script);
+    });
   });
 
   return renderIframeReady;
 }
 
+/** Called when the page is idle. Does nothing if this page has already asked for Mermaid. */
+export function prefetchMermaid() {
+  if (renderIframe || renderIframeReady) return;
+  if (navigator.connection && navigator.connection.saveData) return;
+  prefetchLibrary('mermaid-lib', 'mermaid.min.js');
+}
+
 let renderCounter = 0;
 
+/** Resolves to true if a block has changed while it was being rendered and needs another pass. */
 export async function enhanceMermaid(container, settings) {
   const codeBlocks = container.querySelectorAll(
     'pre > code.language-mermaid, pre > code[class*="language-mermaid"], pre > code[data-language="mermaid"]'
   );
 
-  if (codeBlocks.length === 0) return;
+  if (codeBlocks.length === 0) return false;
 
   const containerInfo = container.tagName + (container.className ? '.' + container.className.split(' ')[0] : '');
   log(`enhanceMermaid: found ${codeBlocks.length} block(s) in <${containerInfo}>`);
   log('enhanceMermaid: document.readyState =', document.readyState);
   log('enhanceMermaid: container dimensions =', container.offsetWidth, 'x', container.offsetHeight);
 
-  // Wait for fonts to load — Mermaid uses getBBox() for text measurement
-  if (document.fonts && document.fonts.ready) {
-    log('enhanceMermaid: waiting for fonts...');
-    await document.fonts.ready;
-    log('enhanceMermaid: fonts ready');
-  }
+  const blocks = takeBlocks(codeBlocks, processedBlocks);
+  if (blocks.length === 0) return false;
 
   const theme = (settings && settings.mermaidTheme) || 'default';
-  const iframe = await getOrCreateRenderIframe(theme);
-  const iframeMermaid = iframe.contentWindow.mermaid;
-  const iframeDoc = iframe.contentDocument;
+  // Mermaid uses getBBox() for text measurement, so wait for fonts, but not forever.
+  const fonts = withTimeout(Promise.resolve(document.fonts && document.fonts.ready), FONTS_TIMEOUT_MS, 'fonts')
+    .catch(() => {});
 
-  log('enhanceMermaid: iframe ready, starting render loop');
-
-  for (const codeEl of codeBlocks) {
-    const preEl = codeEl.parentElement;
-    if (processedBlocks.has(preEl)) continue;
-    processedBlocks.add(preEl);
-
-    const source = codeEl.textContent.trim();
-    if (!source) continue;
-
+  for (const { source, pending } of blocks) {
+    if (!pending.isCurrent()) {
+      pending.drop();
+      continue;
+    }
     log('enhanceMermaid: rendering diagram, source length =', source.length);
 
+    let iframe;
     try {
+      // Asked for every diagram: the frame may have been removed in the meantime.
+      [iframe] = await Promise.all([getOrCreateRenderIframe(theme), fonts]);
+    } catch (err) {
+      pending.fail(errorBox('Mermaid could not be loaded:', err));
+      continue;
+    }
+
+    try {
+      const iframeMermaid = iframe.contentWindow?.mermaid;
+      const iframeDoc = iframe.contentDocument;
+      if (!iframeMermaid || !iframeDoc) throw new Error('the rendering frame was removed');
       const id = `markdownx-mermaid-${++renderCounter}`;
 
       // Render inside the iframe — completely isolated from page CSS
@@ -135,9 +144,16 @@ export async function enhanceMermaid(container, settings) {
 
       let svg;
       try {
-        ({ svg } = await iframeMermaid.render(id, source, renderContainer));
+        ({ svg } = await withTimeout(iframeMermaid.render(id, source, renderContainer), RENDER_TIMEOUT_MS, RENDER_TIMEOUT));
+      } catch (err) {
+        // Mermaid renders one diagram at a time; a stuck one would block the next.
+        if (err.message === RENDER_TIMEOUT) {
+          iframe.remove();
+          renderIframe = null;
+        }
+        throw err;
       } finally {
-        iframeDoc.body.removeChild(renderContainer);
+        renderContainer.remove();
       }
 
       log('render done, svg length =', svg.length);
@@ -171,15 +187,19 @@ export async function enhanceMermaid(container, settings) {
 
       addSourceToggle(wrapper, source);
 
-      preEl.replaceWith(wrapper);
+      pending.done(wrapper);
     } catch (err) {
-      // Show error inline
-      const errorDiv = document.createElement('div');
-      errorDiv.className = 'markdownx-mermaid-error';
-      errorDiv.innerHTML = `<strong>Mermaid syntax error:</strong><pre>${escapeHtml(err.message || String(err))}</pre>`;
-      preEl.after(errorDiv);
+      pending.fail(errorBox(err.message === RENDER_TIMEOUT ? 'Mermaid error:' : 'Mermaid syntax error:', err));
     }
   }
+  return blocks.some(({ pending }) => pending.needsAnotherPass());
+}
+
+function errorBox(title, err) {
+  const div = document.createElement('div');
+  div.className = 'markdownx-mermaid-error';
+  div.innerHTML = `<strong>${title}</strong><pre>${escapeHtml((err && err.message) || String(err))}</pre>`;
+  return div;
 }
 
 function escapeHtml(str) {
