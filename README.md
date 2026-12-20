@@ -21,13 +21,13 @@ Tested in the repository README and in the rendered view of a Markdown file. On 
 
 ## Installation
 
-1. Download the latest `markdown-extra-*.jar` from [Releases](https://github.com/plainward/markdown-extra-bitbucket/releases).
+1. Download the latest `markdown-extra-*.jar` from [Downloads](https://bitbucket.org/plainward/markdown-extra/downloads/).
 2. In Bitbucket: **Administration → Manage apps → Upload app**.
 3. Upload the JAR. That's it — all features are active.
 
 Use `markdown-extra-<version>.jar` on Bitbucket 8.x/9.x and `markdown-extra-<version>-bb10.jar` on Bitbucket 10.x.
 
-> **Bitbucket 10.x:** UPM only installs signed apps. Builds from the Atlassian Marketplace are signed by Atlassian; a JAR from GitHub Releases is not, and upload fails with *"Signature check failed!"*. Install from the Marketplace, or on a test instance start Bitbucket with `-Datlassian.upm.signature.check.disabled=true`.
+> **Bitbucket 10.x:** UPM only installs signed apps. Builds from the Atlassian Marketplace are signed by Atlassian; a JAR from Downloads is not, and upload fails with *"Signature check failed!"*. Install from the Marketplace, or on a test instance start Bitbucket with `-Datlassian.upm.signature.check.disabled=true`.
 
 ## Usage
 

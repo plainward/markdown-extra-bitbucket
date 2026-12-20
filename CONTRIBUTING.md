@@ -6,7 +6,7 @@ By contributing to this repository you agree that your contributions are license
 
 ## Reporting bugs
 
-Open a [GitHub issue](https://github.com/plainward/markdown-extra-bitbucket/issues) using the bug report template. Please include:
+Write to contact@plainward.com. Please include:
 
 - Bitbucket Data Center version and edition
 - MarkdownX plugin version
@@ -14,11 +14,11 @@ Open a [GitHub issue](https://github.com/plainward/markdown-extra-bitbucket/issu
 - Expected vs. actual behaviour
 - Browser + Bitbucket server log excerpts (redact secrets before posting)
 
-**Never** report security vulnerabilities in public issues — see [SECURITY.md](SECURITY.md).
+**Never** report security vulnerabilities in public — see [SECURITY.md](SECURITY.md).
 
 ## Suggesting features
 
-Open a [GitHub issue](https://github.com/plainward/markdown-extra-bitbucket/issues) using the feature request template. Describe the problem first, then the solution you have in mind and any alternatives you considered.
+Write to contact@plainward.com. Describe the problem first, then the solution you have in mind and any alternatives you considered.
 
 ## Pull requests
 

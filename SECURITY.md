@@ -11,7 +11,7 @@ Only the latest minor release on `main` receives security fixes.
 
 ## Reporting a Vulnerability
 
-**Please do not open a public GitHub issue for security reports.**
+**Please do not report security problems in public.**
 
 Email the maintainers at **admin@plainward.com** with:
 

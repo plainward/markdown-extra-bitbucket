@@ -25,14 +25,14 @@
     </licenses>
 
     <scm>
-        <url>https://github.com/plainward/markdown-extra-bitbucket</url>
-        <connection>scm:git:git://github.com/plainward/markdown-extra-bitbucket.git</connection>
-        <developerConnection>scm:git:git@github.com:plainward/markdown-extra-bitbucket.git</developerConnection>
+        <url>https://bitbucket.org/plainward/markdown-extra</url>
+        <connection>scm:git:https://bitbucket.org/plainward/markdown-extra.git</connection>
+        <developerConnection>scm:git:git@bitbucket.org:plainward/markdown-extra.git</developerConnection>
     </scm>
 
     <issueManagement>
-        <system>GitHub</system>
-        <url>https://github.com/plainward/markdown-extra-bitbucket/issues</url>
+        <system>Email</system>
+        <url>mailto:contact@plainward.com</url>
     </issueManagement>
 
     <properties>

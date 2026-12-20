@@ -18,6 +18,7 @@ Same code as 1.0.8. Atlassian Marketplace needs a unique version number per buil
 
 ### Changed
 
+- The source code moved from GitHub to Bitbucket: https://bitbucket.org/plainward/markdown-extra
 - Mermaid and KaTeX are cached by the browser. Before, every page view downloaded them again (Mermaid is about 1 MB).
 - On repository, file, commit and pull request pages Mermaid is fetched into the browser cache in the background, so the first diagram opens faster. Skipped if Mermaid is turned off or the browser is set to save data.
 - A placeholder is shown while a diagram is being rendered, instead of its raw source. If rendering takes longer than 15 seconds, the source is shown again.
@@ -112,7 +113,7 @@ Same code as 1.0.2. Atlassian Marketplace needs a unique version number per buil
 - Default JAR: Bitbucket Data Center 8.0 – 9.99
 - `-bb10` JAR: Bitbucket Data Center 10.0 and above
 
-[1.0.1]: https://github.com/plainward/markdown-extra-bitbucket/releases/tag/v1.0.1
+[1.0.1]: https://bitbucket.org/plainward/markdown-extra/src/v1.0.1
 
 ## [1.0.0] — 2026-04-19
 
@@ -131,4 +132,4 @@ Initial open source release under Apache License 2.0.
 - Bitbucket Data Center 8.19+ (tested). Targets 9.x and 10.x.
 - Java 11+ at runtime (provided by Bitbucket).
 
-[1.0.0]: https://github.com/plainward/markdown-extra-bitbucket/releases/tag/v1.0.0
+[1.0.0]: https://bitbucket.org/plainward/markdown-extra/src/v1.0.0
