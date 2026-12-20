@@ -17,6 +17,7 @@ import { addSourceToggle } from './utils/source-toggle.js';
 const FONTS_TIMEOUT_MS = 3000;
 const RENDER_TIMEOUT_MS = 30000;
 const RETRY_AFTER_MS = 30000;
+const FRAME_TIMEOUT_MS = 10000;
 const RENDER_TIMEOUT = 'the diagram took too long to render';
 
 const processedBlocks = new WeakSet();
@@ -34,6 +35,20 @@ function log(msg, ...args) {
 let renderIframe = null;
 let renderIframeReady = null;
 
+/**
+ * Inserts the frame and waits for its load event. Older Firefox (130 and ESR of
+ * that time) first gives a new frame a temporary document and replaces it a moment
+ * later, together with everything already added to it. Other browsers fire the
+ * event during appendChild, so they do not wait.
+ */
+function insertFrame(iframe) {
+  const loaded = new Promise((resolve) => {
+    iframe.addEventListener('load', resolve, { once: true });
+  });
+  document.body.appendChild(iframe);
+  return withTimeout(loaded, FRAME_TIMEOUT_MS, 'the rendering frame did not open');
+}
+
 function getOrCreateRenderIframe(theme) {
   if (renderIframe && renderIframe.parentElement && renderIframe.contentWindow?.mermaid) {
     return Promise.resolve(renderIframe);
@@ -45,18 +60,20 @@ function getOrCreateRenderIframe(theme) {
     const iframe = document.createElement('iframe');
     iframe.style.cssText =
       'position:fixed;left:-9999px;top:0;width:1200px;height:800px;border:none;visibility:hidden';
-    document.body.appendChild(iframe);
 
-    const iframeDoc = iframe.contentDocument;
+    insertFrame(iframe).then(() => {
+      const iframeDoc = iframe.contentDocument;
+      if (!iframeDoc) throw new Error('the rendering frame was removed');
 
-    // Base styles inside iframe — clean environment
-    const style = iframeDoc.createElement('style');
-    style.textContent =
-      'body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:16px}';
-    iframeDoc.head.appendChild(style);
+      // Base styles inside iframe — clean environment
+      const style = iframeDoc.createElement('style');
+      style.textContent =
+        'body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:16px}';
+      iframeDoc.head.appendChild(style);
 
-    // The about:blank iframe inherits the page's CSP, so it needs the nonce too.
-    loadLibrary(iframeDoc, 'mermaid-lib', 'mermaid.min.js', 'mermaid').then(() => {
+      // The about:blank iframe inherits the page's CSP, so it needs the nonce too.
+      return loadLibrary(iframeDoc, 'mermaid-lib', 'mermaid.min.js', 'mermaid');
+    }).then(() => {
       const iframeMermaid = iframe.contentWindow?.mermaid;
       if (!iframeMermaid) throw new Error('the rendering frame was removed');
       const config = {
