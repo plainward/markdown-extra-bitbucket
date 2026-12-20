@@ -26,6 +26,8 @@ Same code as 1.0.8. Atlassian Marketplace needs a unique version number per buil
 
 ### Fixed
 
+- Mermaid diagrams were not drawn in older Firefox versions (seen in Firefox 130).
+- Settings page: the script moved out of the page into its own file. Bitbucket 10 reports inline scripts as a Content Security Policy violation and would stop the page from working once it starts blocking them.
 - If Mermaid could not be loaded, PlantUML and math on the same page did not render either. Now they do, and the Mermaid source stays readable with an error under it.
 - Dollar signs inside PlantUML diagrams and highlighted code are no longer treated as math.
 - A paragraph that consists of a single inline formula is rendered.

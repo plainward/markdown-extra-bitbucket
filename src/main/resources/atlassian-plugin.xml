@@ -14,6 +14,11 @@
 
     <!-- ==================== Markdown Enhancer ==================== -->
 
+    <!-- Script of the settings page (templates/admin.html) -->
+    <client-resource key="admin-page">
+        <resource type="download" name="admin.js" location="/static/markdownx-admin/admin.js"/>
+    </client-resource>
+
     <!-- Mermaid.js library (downloaded as resource, loaded by enhancer) -->
     <client-resource key="mermaid-lib">
         <resource type="download" name="mermaid.min.js" location="/static/lib/mermaid/mermaid.min.js"/>

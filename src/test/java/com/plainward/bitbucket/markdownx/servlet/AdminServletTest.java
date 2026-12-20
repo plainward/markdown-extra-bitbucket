@@ -76,6 +76,10 @@ class AdminServletTest {
         servlet.doGet(req, resp);
 
         verify(resp).setContentType("text/html");
-        assertTrue(body.toString(StandardCharsets.UTF_8).contains("MarkdownX Settings"));
+        String page = body.toString(StandardCharsets.UTF_8);
+        assertTrue(page.contains("MarkdownX Settings"));
+        // Bitbucket 10 allows scripts from /s/ only: no inline script, and the hash is filled in.
+        assertTrue(page.matches("(?s).*<script src=\"\\.\\./\\.\\./\\.\\./s/mdx[0-9a-f]{16}/_/download/resources/[^\"]+/admin\\.js\"></script>.*"), page);
+        assertEquals(1, page.split("<script", -1).length - 1);
     }
 }
