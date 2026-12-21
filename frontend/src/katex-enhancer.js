@@ -4,6 +4,7 @@
  * renders them using KaTeX.
  */
 
+import { createBreather } from './utils/breather.js';
 import { loadLibrary, loadStylesheet } from './utils/library.js';
 import { hasInlineMath, splitInlineMath } from './utils/inline-math.mjs';
 import { addSourceToggle } from './utils/source-toggle.js';
@@ -34,10 +35,13 @@ export async function enhanceMath(container) {
   );
 
   let changed = false;
+  const breathe = createBreather();
   for (const codeEl of codeBlocks) {
+    await breathe();
     const preEl = codeEl.parentElement;
     const source = codeEl.textContent.trim();
-    if (!source || processedBlocks.has(preEl)) continue;
+    // Bitbucket may have taken the block off the page while we waited.
+    if (!preEl || !source || processedBlocks.has(preEl)) continue;
     processedBlocks.add(preEl);
 
     try {
@@ -69,19 +73,14 @@ export async function enhanceMath(container) {
   // Process inline math: $...$ and $$...$$ (only in rendered text, not in code blocks)
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      // Skip text inside code/pre/script/style elements and already-rendered math
+      // The cheap check first: after rendering, KaTeX alone leaves tens of thousands of text nodes.
+      if (!hasInlineMath(node.textContent)) return NodeFilter.FILTER_SKIP;
+      // Skip text inside code/pre/script/style elements and already-rendered blocks
       const parent = node.parentElement;
-      if (parent && parent.closest('code, pre, script, style, textarea')) {
+      if (parent && parent.closest('code, pre, script, style, textarea, .markdownx-math-inline, .markdownx-math-block, .katex, .markdownx-mermaid-diagram, .markdownx-plantuml-diagram, .markdownx-pending')) {
         return NodeFilter.FILTER_REJECT;
       }
-      if (parent && parent.closest('.markdownx-math-inline, .markdownx-math-block, .katex, .markdownx-mermaid-diagram, .markdownx-plantuml-diagram, .markdownx-pending')) {
-        return NodeFilter.FILTER_REJECT;
-      }
-      // Must contain $...$
-      if (hasInlineMath(node.textContent)) {
-        return NodeFilter.FILTER_ACCEPT;
-      }
-      return NodeFilter.FILTER_SKIP;
+      return NodeFilter.FILTER_ACCEPT;
     },
   });
 
@@ -95,12 +94,16 @@ export async function enhanceMath(container) {
   const katex = await loadKaTeX();
 
   for (const textNode of textNodes) {
+    await breathe();
+    if (!textNode.isConnected) continue;
     const parts = splitInlineMath(textNode.textContent);
     if (!parts.some((part) => 'math' in part)) continue;
 
     const frag = document.createDocumentFragment();
     for (const part of parts) {
       if ('math' in part) {
+        // One line may hold thousands of formulas: let the page answer between them.
+        await breathe();
         // $$...$$ → display mode, $...$ → inline mode
         const isDisplay = part.display;
         const mathSource = part.math;
@@ -120,7 +123,7 @@ export async function enhanceMath(container) {
         frag.appendChild(document.createTextNode(part.text));
       }
     }
-    textNode.replaceWith(frag);
+    if (textNode.isConnected) textNode.replaceWith(frag);
   }
   return changed;
 }

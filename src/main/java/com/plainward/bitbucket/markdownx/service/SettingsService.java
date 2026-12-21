@@ -45,6 +45,10 @@ public class SettingsService {
         });
     }
 
+    public boolean isPlantUmlEnabled() {
+        return Boolean.TRUE.equals(getSettings().get("plantumlEnabled"));
+    }
+
     public void saveSettings(Map<String, Object> newSettings) {
         transactionTemplate.execute((TransactionCallback<Void>) () -> {
             PluginSettings settings = pluginSettingsFactory.createGlobalSettings();

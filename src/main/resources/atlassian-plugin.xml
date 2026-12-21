@@ -65,6 +65,11 @@
 
     <!-- ==================== REST API ==================== -->
 
+    <!-- Before the REST module: limits the request body before it is parsed -->
+    <servlet-filter key="markdownx-request-size" name="MarkdownX request size limit" class="com.plainward.bitbucket.markdownx.web.RequestSizeFilter" location="after-encoding" weight="10">
+        <url-pattern>/rest/markdownx/*</url-pattern>
+    </servlet-filter>
+
     <rest key="markdownx-rest" path="/markdownx" version="1.0">
         <package>com.plainward.bitbucket.markdownx.rest</package>
     </rest>

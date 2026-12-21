@@ -30,27 +30,45 @@ function getContextPath() {
   return (typeof AJS !== 'undefined' && AJS.contextPath) ? AJS.contextPath() : '';
 }
 
-const DEFAULTS = {
-  mermaidEnabled: true,
-  plantumlEnabled: true,
-  mathEnabled: true,
-  mermaidTheme: 'default',
-};
+const SWITCHES = ['mermaidEnabled', 'plantumlEnabled', 'mathEnabled'];
+// An administrator may have turned something off, so without an answer nothing is rendered.
+const UNKNOWN = { mermaidEnabled: false, plantumlEnabled: false, mathEnabled: false };
+const SETTINGS_RETRY_MS = [1000, 4000];
 
 const SETTINGS_TIMEOUT_MS = 3000;
 
-let settingsPromise = null;
-function getSettings() {
-  if (settingsPromise) return settingsPromise;
+async function readSettings() {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), SETTINGS_TIMEOUT_MS) : null;
-  settingsPromise = fetch(getContextPath() + '/rest/markdownx/1.0/settings', {
-    credentials: 'same-origin',
-    signal: controller ? controller.signal : undefined,
-  })
-    .then((r) => (r.ok ? r.json().then((s) => ({ ...DEFAULTS, ...s, known: true })) : DEFAULTS))
-    .catch(() => DEFAULTS)
-    .finally(() => { if (timer) clearTimeout(timer); });
+  try {
+    const response = await fetch(getContextPath() + '/rest/markdownx/1.0/settings', {
+      credentials: 'same-origin',
+      signal: controller ? controller.signal : undefined,
+    });
+    const settings = response.ok ? await response.json() : null;
+    // A proxy may answer with something else; only a real answer tells what is turned on.
+    const complete = settings && SWITCHES.every((name) => typeof settings[name] === 'boolean');
+    return complete ? { mermaidTheme: 'default', ...settings, known: true } : UNKNOWN;
+  } catch {
+    return UNKNOWN;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+let settingsPromise = null;
+function getSettings() {
+  settingsPromise ??= (async () => {
+    let settings = await readSettings();
+    for (const delay of SETTINGS_RETRY_MS) {
+      if (settings.known) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      settings = await readSettings();
+    }
+    // Asked again when the page changes the next time; until then the source stays as it is.
+    if (!settings.known) settingsPromise = null;
+    return settings;
+  })();
   return settingsPromise;
 }
 
@@ -99,8 +117,7 @@ function init() {
 
   whenIdle(async () => {
     const settings = await getSettings();
-    // Settings could not be read: render what is on the page, but fetch nothing in advance.
-    if (settings.known && settings.mermaidEnabled) prefetchMermaid();
+    if (settings.mermaidEnabled) prefetchMermaid();
   });
 }
 

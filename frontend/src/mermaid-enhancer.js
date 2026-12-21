@@ -9,16 +9,27 @@
  * Debug logging: localStorage.setItem('markdownx-debug', '1') and reload.
  */
 
+import { createBreather } from './utils/breather.js';
 import { loadLibrary, prefetchLibrary } from './utils/library.js';
 import { takeBlocks } from './utils/pending.js';
 import { withTimeout } from './utils/timeout.js';
 import { addSourceToggle } from './utils/source-toggle.js';
+import { createSvgHost } from './utils/svg-host.js';
 
 const FONTS_TIMEOUT_MS = 3000;
 const RENDER_TIMEOUT_MS = 30000;
 const RETRY_AFTER_MS = 30000;
 const FRAME_TIMEOUT_MS = 10000;
 const RENDER_TIMEOUT = 'the diagram took too long to render';
+
+// Mermaid cleans labels itself in strict mode; this second pass protects the page if that ever fails.
+const PURIFY = {
+  USE_PROFILES: { svg: true, svgFilters: true, html: true },
+  ADD_TAGS: ['foreignObject', 'style'],
+  // Flowchart labels are HTML inside <foreignObject>; keep them.
+  HTML_INTEGRATION_POINTS: { foreignobject: true },
+  FORBID_TAGS: ['script'],
+};
 
 const processedBlocks = new WeakSet();
 const _debug = typeof localStorage !== 'undefined' && localStorage.getItem('markdownx-debug') === '1';
@@ -83,6 +94,12 @@ function getOrCreateRenderIframe(theme) {
         // and scripts in labels. Images and https links stay, as in Markdown. The SVG ends up in the host page's Shadow DOM, which does not
         // sandbox scripts, so anything looser is stored XSS for repo writers.
         securityLevel: 'strict',
+        // Settings a diagram may not change with %%{init}%% or front matter:
+        // Mermaid's defaults plus the ones that carry raw CSS.
+        secure: [
+          'secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
+          'themeCSS', 'fontFamily', 'altFontFamily',
+        ],
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
         flowchart: { useMaxWidth: false },
         sequence: { useMaxWidth: false },
@@ -133,7 +150,9 @@ export async function enhanceMermaid(container, settings) {
   const fonts = withTimeout(Promise.resolve(document.fonts && document.fonts.ready), FONTS_TIMEOUT_MS, 'fonts')
     .catch(() => {});
 
+  const breathe = createBreather();
   for (const { source, pending } of blocks) {
+    await breathe();
     if (!pending.isCurrent()) {
       pending.drop();
       continue;
@@ -178,23 +197,17 @@ export async function enhanceMermaid(container, settings) {
       const wrapper = document.createElement('div');
       wrapper.className = 'markdownx-mermaid-diagram';
 
-      // Use Shadow DOM to isolate SVG from page CSS
-      // Bitbucket's CSS on filebrowser page overrides Mermaid's inline styles
-      const svgHost = document.createElement('div');
-      const shadow = svgHost.attachShadow({ mode: 'open' });
-
       // Wide chart types should fill the container width
       const isWideChart = /^\s*(gantt|pie|journey|gitGraph)/i.test(source);
-      const svgStyle = isWideChart
+      const svgHost = createSvgHost(svg, PURIFY, isWideChart
         ? 'svg{width:100%;height:auto}'
-        : 'svg{max-width:100%;height:auto}';
-      shadow.innerHTML =
-        `<style>:host{display:block;text-align:center}${svgStyle}</style>` + svg;
+        : 'svg{max-width:100%;height:auto}', { externalImages: true });  // allowed as in Markdown itself
+      if (!svgHost) throw new Error('no diagram was produced');
       wrapper.appendChild(svgHost);
 
       // Log SVG attributes for diagnostics
       if (_debug) {
-        const svgEl = shadow.querySelector('svg');
+        const svgEl = svgHost.shadowRoot.querySelector('svg');
         if (svgEl) {
           log('SVG attrs — width:', svgEl.getAttribute('width'),
               'height:', svgEl.getAttribute('height'),

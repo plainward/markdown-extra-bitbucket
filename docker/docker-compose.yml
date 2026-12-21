@@ -1,3 +1,5 @@
+# Test server for one developer machine. Known passwords, debug port, no TLS: never expose it to a network
+# and do not copy these settings to a real Bitbucket.
 services:
   bitbucket:
     image: atlassian/bitbucket:${BITBUCKET_VERSION:-8.19.28}
@@ -6,9 +8,9 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "7990:7990"    # HTTP
-      - "7999:7999"    # SSH (git)
-      - "5006:5005"    # JVM debug (5006 on host, 5005 inside container)
+      - "127.0.0.1:7990:7990"    # HTTP
+      - "127.0.0.1:7999:7999"    # SSH (git)
+      - "127.0.0.1:5006:5005"    # JVM debug (5006 on host, 5005 inside container)
     volumes:
       - bitbucket-data:/var/atlassian/application-data/bitbucket
     environment:

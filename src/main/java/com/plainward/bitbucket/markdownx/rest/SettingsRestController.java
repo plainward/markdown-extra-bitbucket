@@ -1,9 +1,11 @@
 package com.plainward.bitbucket.markdownx.rest;
 
+import com.atlassian.annotations.security.UnrestrictedAccess;
 import com.atlassian.bitbucket.auth.AuthenticationContext;
 import com.atlassian.bitbucket.permission.Permission;
 import com.atlassian.bitbucket.permission.PermissionService;
 import com.atlassian.plugin.spring.scanner.annotation.imports.ComponentImport;
+import com.atlassian.plugins.rest.common.security.AnonymousAllowed;
 import com.plainward.bitbucket.markdownx.service.SettingsService;
 
 import javax.inject.Inject;
@@ -36,14 +38,15 @@ public class SettingsRestController {
                 && permissionService.hasGlobalPermission(Permission.SYS_ADMIN);
     }
 
+    /**
+     * Readable by everyone: pages of public repositories need to know what is turned
+     * off. The four values (three switches and a theme) are not confidential.
+     */
     @GET
+    @AnonymousAllowed
+    @UnrestrictedAccess
     @Produces(MediaType.APPLICATION_JSON)
     public Response getSettings() {
-        if (!authenticationContext.isAuthenticated()) {
-            return Response.status(Response.Status.FORBIDDEN)
-                    .entity("{\"error\":\"Authentication required\"}")
-                    .build();
-        }
         Map<String, Object> settings = settingsService.getSettings();
         return Response.ok(settings).build();
     }

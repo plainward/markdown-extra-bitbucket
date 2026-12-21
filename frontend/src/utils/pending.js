@@ -58,7 +58,7 @@ export function takeBlocks(codeBlocks, processed) {
   for (const codeEl of codeBlocks) {
     const preEl = codeEl.parentElement;
     const source = codeEl.textContent.trim();
-    if (!source || !preEl.isConnected || processed.has(preEl)) continue;
+    if (!source || !preEl?.isConnected || processed.has(preEl)) continue;
     processed.add(preEl);
     blocks.push({ source, pending: showPending(codeEl, source, processed) });
   }

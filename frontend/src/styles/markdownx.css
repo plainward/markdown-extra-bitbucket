@@ -94,11 +94,6 @@
   overflow-x: auto;
 }
 
-.markdownx-plantuml-diagram svg {
-  max-width: 100%;
-  height: auto;
-}
-
 .markdownx-plantuml-error {
   margin: 8px 0;
   padding: 12px;

@@ -127,6 +127,28 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- @UnrestrictedAccess; part of Bitbucket 8.19 and later -->
+        <dependency>
+            <groupId>com.atlassian.annotations</groupId>
+            <artifactId>atlassian-annotations</artifactId>
+            <version>4.0.3</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- @AnonymousAllowed: the same for Bitbucket 8.19; ignored by 9 and later -->
+        <dependency>
+            <groupId>com.atlassian.plugins.rest</groupId>
+            <artifactId>atlassian-rest-common</artifactId>
+            <version>5.0.1</version>
+            <scope>provided</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
         <!-- Inject -->
         <dependency>
             <groupId>javax.inject</groupId>
@@ -152,12 +174,14 @@
         </dependency>
 
         <!-- PlantUML (bundled). The -asl build is Apache-2.0 licensed; the plain
-             "plantuml" artifact is GPL-3.0 and cannot ship in an Apache-2.0 app. -->
+             "plantuml" artifact is GPL-3.0 and cannot ship in an Apache-2.0 app.
+             "provided": not on the app's class path. The JAR is copied into the app as a
+             file (maven-dependency-plugin below) and runs in a process of its own. -->
         <dependency>
             <groupId>net.sourceforge.plantuml</groupId>
             <artifactId>plantuml-asl</artifactId>
             <version>${plantuml.version}</version>
-            <scope>compile</scope>
+            <scope>provided</scope>
         </dependency>
 
         <!-- OSGi -->
@@ -276,6 +300,30 @@
                         <Export-Package/>
                     </instructions>
                 </configuration>
+            </plugin>
+
+            <!-- PlantUML as a file inside the app -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-plantuml</id>
+                        <phase>generate-resources</phase>
+                        <goals><goal>copy</goal></goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>net.sourceforge.plantuml</groupId>
+                                    <artifactId>plantuml-asl</artifactId>
+                                    <version>${plantuml.version}</version>
+                                    <outputDirectory>${project.build.outputDirectory}/plantuml</outputDirectory>
+                                    <destFileName>plantuml.jar</destFileName>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
 
             <!-- Spring Scanner -->

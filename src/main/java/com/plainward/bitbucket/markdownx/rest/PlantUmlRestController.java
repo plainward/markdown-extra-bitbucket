@@ -1,8 +1,11 @@
 package com.plainward.bitbucket.markdownx.rest;
 
 import com.atlassian.bitbucket.auth.AuthenticationContext;
+import com.atlassian.bitbucket.permission.Permission;
+import com.atlassian.bitbucket.permission.PermissionService;
 import com.atlassian.plugin.spring.scanner.annotation.imports.ComponentImport;
 import com.plainward.bitbucket.markdownx.service.PlantUmlService;
+import com.plainward.bitbucket.markdownx.service.SettingsService;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -17,13 +20,30 @@ import java.util.Map;
 public class PlantUmlRestController {
 
     private final PlantUmlService plantUmlService;
+    private final SettingsService settingsService;
     private final AuthenticationContext authenticationContext;
+    private final PermissionService permissionService;
 
     @Inject
     public PlantUmlRestController(PlantUmlService plantUmlService,
-                                  @ComponentImport AuthenticationContext authenticationContext) {
+                                  SettingsService settingsService,
+                                  @ComponentImport AuthenticationContext authenticationContext,
+                                  @ComponentImport PermissionService permissionService) {
         this.plantUmlService = plantUmlService;
+        this.settingsService = settingsService;
         this.authenticationContext = authenticationContext;
+        this.permissionService = permissionService;
+    }
+
+    /** Whether the server has room for PlantUML. For administrators only: it tells how much memory is free. */
+    @GET
+    @Path("/status")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response status() {
+        if (!authenticationContext.isAuthenticated() || !permissionService.hasGlobalPermission(Permission.SYS_ADMIN)) {
+            return Response.status(Response.Status.FORBIDDEN).build();
+        }
+        return Response.ok(plantUmlService.status()).build();
     }
 
     @POST
@@ -37,6 +57,12 @@ public class PlantUmlRestController {
             return Response.status(Response.Status.FORBIDDEN).entity(error).build();
         }
 
+        if (!settingsService.isPlantUmlEnabled()) {
+            Map<String, String> error = new HashMap<>();
+            error.put("error", "PlantUML is turned off");
+            return Response.status(Response.Status.FORBIDDEN).entity(error).build();
+        }
+
         String source = request == null ? null : request.get("source");
         if (source == null || source.trim().isEmpty()) {
             Map<String, String> error = new HashMap<>();
@@ -45,7 +71,8 @@ public class PlantUmlRestController {
         }
 
         try {
-            String svg = plantUmlService.renderSvg(source);
+            String svg = plantUmlService.renderSvg(authenticationContext.getCurrentUser().getName(), source,
+                    settingsService::isPlantUmlEnabled);
             Map<String, String> result = new HashMap<>();
             result.put("svg", svg);
             return Response.ok(result).build();

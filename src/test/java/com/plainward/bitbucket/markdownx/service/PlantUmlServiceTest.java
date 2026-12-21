@@ -13,7 +13,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlantUmlServiceTest {
 
+    /** A server with as much memory as anyone could need. */
+    static final ServerMemory PLENTY = new ServerMemory() {
+        @Override long available() { return Long.MAX_VALUE; }
+    };
+
     private PlantUmlService service;
+
+    private String draw(String user, String source) throws PlantUmlService.PlantUmlRenderException {
+        return service.renderSvg(user, source, () -> true);
+    }
 
     @AfterEach
     void tearDown() {
@@ -24,16 +33,16 @@ class PlantUmlServiceTest {
 
     @Test
     void rendersSvgAndWrapsMissingStartTag() throws Exception {
-        service = new PlantUmlService();
-        String svg = service.renderSvg("Alice -> Bob : hello");
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        String svg = draw("alice", "Alice -> Bob : hello");
         assertTrue(svg.contains("<svg"), svg);
         assertTrue(svg.contains("Alice"));
     }
 
     @Test
     void rendersClassDiagramWithoutGraphviz() throws Exception {
-        service = new PlantUmlService();
-        String svg = service.renderSvg("class Order {\n  +total()\n}\nclass Line\nOrder *-- Line");
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        String svg = draw("alice", "class Order {\n  +total()\n}\nclass Line\nOrder *-- Line");
         assertTrue(svg.contains("Order"), svg);
         assertFalse(svg.contains("Graphviz"), svg);
         assertFalse(svg.contains("Cannot find"), svg);
@@ -51,47 +60,41 @@ class PlantUmlServiceTest {
 
     @Test
     void rejectsEmptyAndOversizedSource() {
-        service = new PlantUmlService();
-        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> service.renderSvg("  "));
-        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> service.renderSvg(null));
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("alice", "  "));
+        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("alice", null));
         String huge = "A -> B\n".repeat(PlantUmlService.MAX_SOURCE_LENGTH / 7 + 1);
-        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> service.renderSvg(huge));
-    }
-
-    @Test
-    void doesNotLeakSecurityProfileIntoJvm() {
-        String before = System.getProperty("PLANTUML_SECURITY_PROFILE");
-        service = new PlantUmlService();
-        assertEquals(before, System.getProperty("PLANTUML_SECURITY_PROFILE"));
+        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("alice", huge));
     }
 
     @Test
     void sandboxBlocksLocalFileInclude() throws Exception {
-        service = new PlantUmlService();
-        String svg = service.renderSvg("@startuml\n!include /etc/passwd\nA -> B\n@enduml");
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        String svg = draw("alice", "@startuml\n!include /etc/passwd\nA -> B\n@enduml");
         assertFalse(svg.contains("root:"), "local file content leaked into SVG");
     }
 
     @Test
     void timesOutSlowRenders() {
-        service = new PlantUmlService(1, 1, 1);
+        service = new PlantUmlService(1, 1, 1, PLENTY);
         PlantUmlService.PlantUmlRenderException e = assertThrows(PlantUmlService.PlantUmlRenderException.class,
-                () -> service.renderSvg("@startuml\nA -> B\n@enduml"));
+                () -> draw("alice", "@startuml\nA -> B\n@enduml"));
         assertTrue(e.getMessage().contains("timed out"), e.getMessage());
     }
 
     @Test
     void rejectsWhenQueueIsFull() throws Exception {
-        service = new PlantUmlService(1, 1, 30_000);
+        service = new PlantUmlService(1, 1, 30_000, PLENTY);
         String slow = "@startuml\n" + "A -> B\n".repeat(2_000) + "@enduml";
         ExecutorService callers = Executors.newFixedThreadPool(8);
         CountDownLatch start = new CountDownLatch(1);
         try {
             Future<?>[] results = new Future<?>[8];
             for (int i = 0; i < results.length; i++) {
+                int n = i;
                 results[i] = callers.submit(() -> {
                     start.await();
-                    return service.renderSvg(slow);
+                    return draw("user" + n, slow);
                 });
             }
             start.countDown();
@@ -109,5 +112,208 @@ class PlantUmlServiceTest {
         } finally {
             callers.shutdownNow();
         }
+    }
+
+    @Test
+    void limitsRendersPerUserAndGivesPlacesBack() throws Exception {
+        service = new PlantUmlService(1, 16, 30_000, PLENTY);
+        String slow = "@startuml\n" + "A -> B\n".repeat(2_000) + "@enduml";
+        ExecutorService callers = Executors.newFixedThreadPool(6);
+        try {
+            Future<?>[] results = new Future<?>[6];
+            for (int i = 0; i < results.length; i++) {
+                results[i] = callers.submit(() -> draw("alice", slow));
+            }
+            int busy = 0;
+            for (Future<?> f : results) {
+                try {
+                    f.get(60, TimeUnit.SECONDS);
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    assertInstanceOf(PlantUmlService.PlantUmlBusyException.class, ex.getCause());
+                    busy++;
+                }
+            }
+            assertTrue(busy >= 1 && busy <= 3, "rejected: " + busy);
+            waitForNoRenders("alice");
+            assertTrue(draw("alice", "A -> B").contains("<svg"));
+        } finally {
+            callers.shutdownNow();
+        }
+    }
+
+    @Test
+    void timedOutRendersGiveTheirPlacesBack() throws Exception {
+        service = new PlantUmlService(1, 4, 1, PLENTY);
+        for (int i = 0; i < 3; i++) {
+            assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("bob", "A -> B"));
+        }
+        waitForNoRenders("bob");
+    }
+
+    @Test
+    void aDiagramThatTookTooLongGetsAnotherChanceLater() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger tries = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.BooleanSupplier counting = () -> tries.incrementAndGet() > 0;
+        service = new PlantUmlService(1, 4, 1, PLENTY, 1500);
+        for (int i = 0; i < 3; i++) {
+            assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> service.renderSvg("bob", "A -> Slow", counting));
+        }
+        assertEquals(1, tries.get(), "tried again at once");
+        Thread.sleep(1600);
+        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> service.renderSvg("bob", "A -> Slow", counting));
+        assertEquals(2, tries.get(), "never tried again");
+    }
+
+    @Test
+    void oneUserCannotStopPlantUmlForOthers() throws Exception {
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        for (int i = 0; i < 4; i++) {
+            String source = "@start\n  @@@format png\n@startuml\nA -> B : " + i + "\n@enduml";
+            assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("mallory", source));
+        }
+        assertTrue(draw("alice", "A -> B : fine").contains("<svg"));
+    }
+
+    @Test
+    void checksALongSourceAtOnce() {
+        service = new PlantUmlService(1, 16, 10_000, PLENTY);
+        String source = "A -> B" + "\n".repeat(49_000) + "@@@format png";
+        long start = System.nanoTime();
+        assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("mallory", source));
+        assertTrue(System.nanoTime() - start < 200_000_000L, "this runs in Bitbucket's own thread");
+    }
+
+    /** PlantUML that ends strangely with every diagram but the simplest one, for which the answer is given. */
+    private PlantUmlService upsetBy(java.util.concurrent.atomic.AtomicReference<Exception> simplest) {
+        return new PlantUmlService(1, 16, 10_000, new PlantUmlProcess(10_000, 1_000_000, PLENTY) {
+            @Override
+            String render(String source) throws java.io.IOException, FailedException {
+                if (source.contains("strange")) {
+                    throw new UnclearException("code 77");
+                }
+                Exception e = simplest.get();
+                if (e instanceof java.io.IOException) {
+                    throw (java.io.IOException) e;
+                }
+                if (e != null) {
+                    throw (FailedException) e;
+                }
+                return "<svg></svg>";
+            }
+        }, 60_000);
+    }
+
+    private String refusal(String source) {
+        return assertThrows(PlantUmlService.PlantUmlRenderException.class, () -> draw("alice", source)).getMessage();
+    }
+
+    @Test
+    void theServerIsToBlameOnlyIfTheSimplestDiagramFailsToo() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Exception> simplest = new java.util.concurrent.atomic.AtomicReference<>();
+        service = upsetBy(simplest);
+        for (int i = 0; i < 5; i++) {
+            assertEquals("PlantUML cannot draw this diagram", refusal("strange " + i));
+        }
+        assertNotNull(draw("bob", "A -> B : works"));
+
+        simplest.set(new java.io.IOException("no java"));
+        assertEquals("PlantUML cannot draw this diagram", refusal("strange 0"), "remembered");
+        for (int i = 5; i < 8; i++) {
+            assertTrue(refusal("strange " + i).contains("cannot be started"));
+        }
+        simplest.set(null);
+        assertTrue(refusal("A -> B : paused").contains("cannot be started"));
+    }
+
+    @Test
+    void aBusyServerDecidesNothingAboutADiagram() {
+        java.util.concurrent.atomic.AtomicReference<Exception> simplest = new java.util.concurrent.atomic.AtomicReference<>();
+        service = upsetBy(simplest);
+        simplest.set(new java.io.IOException("no java"));
+        refusal("strange 1");
+        refusal("strange 2");
+        simplest.set(new PlantUmlProcess.TimedOutException("slow"));
+        assertEquals("PlantUML cannot draw this diagram", refusal("strange 3"));
+        simplest.set(new java.io.IOException("no java"));
+        assertTrue(refusal("strange 3").contains("cannot be started"), "was remembered although nothing was clear");
+        simplest.set(null);
+        assertTrue(refusal("A -> B : paused").contains("cannot be started"), "the count of failures was lost");
+    }
+
+    private void waitForNoRenders(String user) throws InterruptedException {
+        for (int i = 0; i < 100 && service.rendersOf(user) > 0; i++) {
+            Thread.sleep(50);
+        }
+        assertEquals(0, service.rendersOf(user));
+    }
+
+    @Test
+    void aDiagramThatEatsMemoryEndsOnlyItsOwnProcess() throws Exception {
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        long start = System.nanoTime();
+        PlantUmlService.PlantUmlRenderException e = assertThrows(PlantUmlService.PlantUmlRenderException.class,
+                () -> draw("alice", "!$s = \"xxxxxxxxxx\"\n!while 1 == 1\n!$s = $s + $s\n!endwhile\nA -> B"));
+        assertEquals("The diagram needs too much memory", e.getMessage());
+        assertTrue(System.nanoTime() - start < 5_000_000_000L);
+        assertTrue(draw("alice", "A -> B").contains("<svg"));
+    }
+
+    @Test
+    void stopsOutputAtTheLimit() {
+        PlantUmlProcess small = new PlantUmlProcess(10_000, 500, PLENTY);
+        try {
+            PlantUmlProcess.FailedException e = assertThrows(PlantUmlProcess.FailedException.class,
+                    () -> small.render("@startuml\nA -> B\n@enduml"));
+            assertEquals("The diagram is too large", e.getMessage());
+        } finally {
+            small.close();
+        }
+    }
+
+    @Test
+    void keepsNonLatinText() throws Exception {
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        assertTrue(draw("alice", "A -> B : \u043f\u0440\u0438\u0432\u0435\u0442").contains("\u043f\u0440\u0438\u0432\u0435\u0442"));
+    }
+
+    @Test
+    void drawsTheSameDiagramOnce() throws Exception {
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        String first = draw("alice", "A -> Cached");
+        assertSame(first, draw("bob", "A -> Cached"));
+    }
+
+    @Test
+    void aDiagramEndsByItselfWhenNobodyIsLeftToKillIt() throws Exception {
+        String classes = java.nio.file.Paths.get(com.plainward.bitbucket.markdownx.engine.PlantUmlMain.class
+                .getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        // Nothing is written to its input, so PlantUML itself would wait for ever.
+        Process process = new ProcessBuilder(System.getProperty("java.home") + "/bin/java",
+                "-cp", classes + java.io.File.pathSeparator + classes + "/plantuml/plantuml.jar",
+                com.plainward.bitbucket.markdownx.engine.PlantUmlMain.class.getName(), "1500", "-tsvg", "-pipe").start();
+        try {
+            assertTrue(process.waitFor(8, TimeUnit.SECONDS), "still running");
+            assertEquals(4, process.exitValue());
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    @Test
+    void leavesNoFilesBehind() throws Exception {
+        PlantUmlProcess process = new PlantUmlProcess(10_000, 1_000_000, PLENTY);
+        process.render("@startuml\nA -> B\n@enduml");
+        java.nio.file.Path folder = process.folder();
+        assertTrue(java.nio.file.Files.isDirectory(folder));
+        process.close();
+        assertFalse(java.nio.file.Files.exists(folder));
+    }
+
+    @Test
+    void smallServersDrawOneAtATime() {
+        assertEquals(1, PlantUmlService.concurrentRenders(1));
+        assertEquals(1, PlantUmlService.concurrentRenders(2));
+        assertEquals(2, PlantUmlService.concurrentRenders(4));
+        assertEquals(2, PlantUmlService.concurrentRenders(64));
     }
 }

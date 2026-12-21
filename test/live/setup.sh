@@ -25,8 +25,9 @@ echo "::group::Start Bitbucket $BB_VERSION"
 # ...basic.auth.filter.force.allow via Boolean.getBoolean to let it through.
 # Bitbucket 10's UPM also rejects unsigned apps ("Signature check failed!");
 # Marketplace builds are signed by Atlassian, CI builds are not.
+# For tests on this machine only: known passwords, unsigned apps allowed.
 # BB_HOME (optional): host directory for the Bitbucket home instead of an anonymous volume.
-docker run -d --name bitbucket -p 7990:7990 \
+docker run -d --name bitbucket -p 127.0.0.1:7990:7990 \
   ${BB_HOME:+-v "$BB_HOME":/var/atlassian/application-data/bitbucket} \
   -e SETUP_DISPLAYNAME="MarkdownX CI" \
   -e SETUP_BASEURL="$BB_URL" \

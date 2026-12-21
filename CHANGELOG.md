@@ -4,14 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.9] — 2026-12-17
+## [1.0.9] — 2026-12-21
 
 Same code as 1.0.8. Atlassian Marketplace needs a unique version number per build, so the Bitbucket 10 JAR is released as 1.0.9 (`markdown-extra-1.0.9-bb10.jar`); Bitbucket 8.19–9.x stays on 1.0.8.
 
-## [1.0.8] — 2026-12-17
+## [1.0.8] — 2026-12-21
 
 ### Security
 
+- PlantUML runs in a Java process of its own instead of inside Bitbucket. Before, a diagram of a few dozen characters could use up the memory of the whole server. The process has 256 MB of heap and 10 seconds; at most two run at a time, one per user; the picture may have up to 5 MB.
+- Before a diagram is drawn, the app checks that the server has enough free memory for it and for Bitbucket at its full size. If not, the page shows the source and says why, and the settings page shows the numbers. The same if the server's memory limits cannot be read.
+- A diagram that took too long is tried again after five minutes.
+- Requests to the app's REST API larger than 400 KB, without a `Content-Length`, or with a `Transfer-Encoding`, are refused before they are read.
+- A diagram that PlantUML cannot turn into an SVG does not affect the diagrams of other users. `@@@format` is refused.
+- If the app's settings cannot be read, nothing is rendered, so what an administrator has turned off stays off.
+- The finished Mermaid SVG is cleaned with DOMPurify before it is shown. Diagrams can no longer set `themeCSS` and fonts.
+- PlantUML diagrams are shown in a shadow root, so their styles cannot affect the page.
+- Internal error messages are no longer sent to the browser.
+- Docker files for local testing listen on 127.0.0.1 only.
 - Updated bundled libraries with known vulnerabilities: Mermaid 11.12.3 → 11.17.2, DOMPurify 3.4.16 → 3.5.1, KaTeX 0.16.28 → 0.16.47, PlantUML 1.2024.8 → 1.2026.10 (GHSA-hrvf-g648-rf3m).
 - Mermaid is now bundled from source, so it uses the same DOMPurify 3.5.1. The ready-made Mermaid file carries an older copy.
 - Known and not fixed: a low-severity KaTeX advisory (GHSA-238p-pmpm-9mq7, fixed in 0.18.2). It needs an existing prototype pollution on the page. MarkdownX renders with `trust: false`.
@@ -27,6 +37,9 @@ Same code as 1.0.8. Atlassian Marketplace needs a unique version number per buil
 
 ### Fixed
 
+- A document with hundreds of diagrams or formulas, or a line with thousands of formulas, no longer freezes the page while it is being drawn.
+- Turning PlantUML off now also stops the server-side renderer, not only the pages.
+- Features that an administrator has turned off stay off for anonymous visitors of public repositories.
 - Mermaid diagrams were not drawn in older Firefox versions (seen in Firefox 130).
 - Settings page: the script moved out of the page into its own file. Bitbucket 10 reports inline scripts as a Content Security Policy violation and would stop the page from working once it starts blocking them.
 - If Mermaid could not be loaded, PlantUML and math on the same page did not render either. Now they do, and the Mermaid source stays readable with an error under it.
@@ -34,6 +47,11 @@ Same code as 1.0.8. Atlassian Marketplace needs a unique version number per buil
 - A paragraph that consists of a single inline formula is rendered.
 - If Bitbucket moves or changes a diagram block while it is being rendered, the current content is shown.
 - A server or library that does not answer no longer blocks the other diagrams on the page.
+- If Bitbucket removes a math block while KaTeX is loading, the other formulas are still rendered.
+- The same PlantUML diagram requested twice at once is drawn once.
+- A picture is not kept if PlantUML did not receive the whole diagram.
+- The memory check reads container limits more carefully: mount points with spaces, cache counters read a moment apart, and options that a Java program receives after its name.
+- Settings page: if the settings cannot be read, it shows an error instead of a form with everything off.
 
 ## [1.0.7] — 2026-10-25
 
