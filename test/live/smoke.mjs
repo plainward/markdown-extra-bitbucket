@@ -113,7 +113,7 @@ await check('settings REST: anonymous can read, but not save', async () => {
   const get = await http(SETTINGS, { headers: { Accept: 'application/json' } });
   assert(get.status === 200, `GET expected 200, got ${get.status}: ${get.text.slice(0, 200)}`);
   const keys = Object.keys(JSON.parse(get.text)).sort().join();
-  assert(keys === 'mathEnabled,mermaidEnabled,mermaidTheme,plantumlEnabled', `unexpected fields: ${keys}`);
+  assert(keys === 'mathEnabled,mermaidEnabled,mermaidTheme,plantumlEnabled,plantumlSecondsPerUser', `unexpected fields: ${keys}`);
   const put = await http(SETTINGS, { method: 'PUT', headers: json({}), body: JSON.stringify({ mathEnabled: false }) });
   assert(put.status === 401 || put.status === 403, `PUT expected 401/403, got ${put.status}`);
 });
@@ -176,6 +176,45 @@ await check('one user cannot occupy the PlantUML renderer', async () => {
   const codes = (await Promise.all(flood)).map((r) => r.status);
   assert(other.status === 200, `another user got ${other.status}`);
   assert(codes.includes(503), `nothing was refused: ${codes}`);
+});
+
+await check('one user cannot ask for the same finished picture without a limit', async () => {
+  const source = `@startuml\n${Array.from({ length: 150 }, (_, i) => `A${i % 12} -> B${i % 9} : message ${i}`).join('\n')}\n@enduml`;
+  const post = (who) => http(RENDER, { method: 'POST', headers: json(who), body: JSON.stringify({ source }) });
+  const first = await post(ALICE);
+  assert(first.status === 200, `first: ${first.status}`);
+  let codes = [];
+  for (let i = 0; i < 5 && !codes.includes(503); i++) {
+    const flood = Array.from({ length: 80 }, () => post(ALICE));
+    const other = await post(ADMIN);
+    codes = (await Promise.all(flood)).map((r) => r.status);
+    assert(other.status === 200, `another user got ${other.status}`);
+  }
+  assert(codes.includes(200) && codes.includes(503) && codes.every((c) => c === 200 || c === 503), `answers: ${[...new Set(codes)]}`);
+  const after = await post(ALICE);
+  assert(after.status === 200, `afterwards: ${after.status}`);
+});
+
+await check('the drawing time of one user is limited, and only the administrator sets the limit', async () => {
+  const save = (who, value) => http(SETTINGS, { method: 'PUT', headers: json(who), body: JSON.stringify({ plantumlSecondsPerUser: value }) });
+  const post = (who, source) => http(RENDER, { method: 'POST', headers: json(who), body: JSON.stringify({ source }) });
+  const small = 'A -> B : drawn before the limit';
+  assert((await post(ALICE, small)).status === 200, 'the first diagram was not drawn');
+  assert((await save(ALICE, 600)).status === 403, 'a user changed the limit');
+  assert((await save(ADMIN, 5)).status === 400, 'a wrong limit was saved');
+  assert((await save(ADMIN, 10)).status === 200, 'the limit was not saved');
+  try {
+    // Ends after ten seconds, so it uses up the time at once.
+    const slow = await post(ALICE, `!function $f($n)\n!if $n < 2\n!return 1\n!endif\n!return $f($n - 1) + $f($n - 2)\n!endfunction\nA -> B : $f(40) ${Date.now()}`);
+    // 429: the previous browser has used up the time on the same server less than five minutes ago.
+    assert(slow.status === 400 || (slow.status === 429 && /drawing time/.test(slow.text)), `the endless diagram: ${slow.status} ${slow.text.slice(0, 200)}`);
+    const next = await post(ALICE, `A -> B : ${Date.now()}`);
+    assert(next.status === 429 && /drawing time/.test(next.text), `after the limit: ${next.status} ${next.text.slice(0, 200)}`);
+    assert((await post(ALICE, small)).status === 200, 'a picture from the cache was refused');
+    assert((await post(ADMIN, `A -> B : admin ${Date.now()}`)).status === 200, 'another user was refused');
+  } finally {
+    await save(ADMIN, 600);  // for the next browser on the same server
+  }
 });
 
 // ---------- Browser checks ----------
@@ -539,6 +578,35 @@ await check('PlantUML keeps text but drops active SVG content and external image
   assert(requests.length === 0, `external image requests: ${requests}`);
 }));
 
+await check('Mermaid settings cannot take a diagram out of its card or load a file', () => withFreshPage(async (p) => {
+  const requests = [];
+  await p.route('https://markdownx.invalid/**', (r) => { requests.push(r.request().url()); return r.abort(); });
+  await p.goto(PLAIN_PAGE);
+  await p.evaluate(() => {
+    const card = ':host{position:fixed!important;contain:none!important;inset:0!important;display:flex!important}';
+    const load = 'zz,text,rect{background-image:url(https://markdownx.invalid/a.png);fill:url(https://markdownx.invalid/b.svg#c)}';
+    const values = [`red;x:"\n;}${card}${load}zz{y:"`, `red;x:url(a"b);}${card}${load}`, `red;}${card}${load}`, `red;}@import "https://markdownx.invalid/c.css";${card}`];
+    const kinds = { packet: ['labelColor', 'packet-beta\n0-15: "a"'], radar: ['axisColor', 'radar-beta\naxis a, b, c\ncurve x{1, 2, 3}'] };
+    const holder = document.createElement('div');
+    holder.id = 'css-cards'; holder.className = 'markup-content';
+    for (const [name, [key, body]] of Object.entries(kinds)) for (const value of values) {
+      const pre = holder.appendChild(document.createElement('pre'));
+      const code = pre.appendChild(document.createElement('code'));
+      code.className = 'language-mermaid';
+      code.textContent = `%%{init: ${JSON.stringify({ themeVariables: { [name]: { [key]: value } } })}}%%\n${body}`;
+    }
+    document.body.append(holder);
+  });
+  await p.waitForFunction(() => !document.querySelector('#css-cards > pre'), null, { timeout: 60_000 });
+  const seen = await p.evaluate(() => {
+    const hosts = [...document.querySelectorAll('#css-cards *')].filter((e) => e.shadowRoot?.querySelector('svg'));
+    return { drawn: hosts.length, styles: [...new Set(hosts.map((h) => { const s = getComputedStyle(h); return `${s.position} ${s.contain} ${s.display}`; }))] };
+  });
+  assert(seen.drawn > 0, 'no diagram was drawn, nothing was checked');
+  assert(seen.styles.join() === 'static paint block', `card styles: ${seen.styles}`);
+  assert(requests.length === 0, `external requests: ${requests}`);
+}));
+
 await check('Mermaid preserves foreignObject labels and ignores themeCSS in init', () => withFreshPage(async (p) => {
   await p.goto(PLAIN_PAGE);
   await p.evaluate(() => {
@@ -574,6 +642,44 @@ await check('a feature that is turned off stays off', () => withFreshPage(async 
   }
 }));
 
+const cards = (p) => p.evaluate(() => [...document.querySelectorAll('.markdownx-mermaid-diagram')].map((w) => {
+  const hosts = [...w.children].filter((c) => c.shadowRoot);
+  return `${w.classList.contains('markdownx-dark') ? 'dark' : 'light'}/${getComputedStyle(w).backgroundColor}/${hosts.length}`;
+}).join(' '));
+const LIGHT_CARD = 'light/rgb(250, 251, 252)/1', DARK_CARD = 'dark/rgb(31, 31, 33)/1';
+
+await check('Mermaid follows the page theme without a reload', () => withFreshPage(async (p) => {
+  await p.goto(README_PAGE);
+  await rendered(p);
+  await p.waitForSelector('.markdownx-mermaid-diagram');
+  console.log('      theme attribute of this Bitbucket:', await p.evaluate(() => document.documentElement.getAttribute('data-color-mode')));
+  for (const [mode, card] of [['light', LIGHT_CARD], ['dark', DARK_CARD], ['light', LIGHT_CARD], ['dark', DARK_CARD]]) {
+    await p.evaluate((m) => document.documentElement.setAttribute('data-color-mode', m), mode);
+    let now;
+    for (let i = 0; i < 40; i++) {
+      now = await cards(p);
+      if (now.split(/ (?=light|dark)/).every((c) => c === card)) break;
+      await p.waitForTimeout(250);
+    }
+    assert(now && now.split(/ (?=light|dark)/).every((c) => c === card), `${mode}: ${now}`);
+  }
+  await p.screenshot({ path: `${OUT}/dark-page.png`, fullPage: true });
+}));
+
+await check('the Dark setting puts the diagram on a dark card on any page', () => withFreshPage(async (p) => {
+  const set = (theme) => http(SETTINGS, { method: 'PUT', headers: json(ADMIN), body: JSON.stringify({ mermaidTheme: theme }) });
+  try {
+    await set('dark');
+    await p.goto(README_PAGE);
+    await rendered(p);
+    await p.waitForSelector('.markdownx-mermaid-diagram');
+    const now = await cards(p);
+    assert(now.split(/ (?=light|dark)/).every((c) => c === DARK_CARD), now);
+  } finally {
+    await set('default');
+  }
+}));
+
 await check('admin menu shows translated label (i18n registered)', async () => {
   await page.goto(BB + '/admin');
   const body = await page.content();
@@ -590,7 +696,14 @@ await check('admin page UI: toggle and save', async () => {
   await page.waitForSelector('#status.success', { timeout: 15_000 });
   await page.screenshot({ path: `${OUT}/admin-page.png`, fullPage: true });
   await page.selectOption('#mermaidTheme', 'default');
+  await page.fill('#plantumlSecondsPerUser', '5');
   await page.click('#save-btn');
+  await page.waitForSelector('#status.error', { timeout: 15_000 });
+  await page.fill('#plantumlSecondsPerUser', '599');
+  await page.click('#save-btn');
+  await page.waitForSelector('#status.success', { timeout: 15_000 });
+  const saved = JSON.parse((await http(SETTINGS, { headers: json(ADMIN) })).text);
+  assert(saved.plantumlSecondsPerUser === 599 && saved.mermaidTheme === 'default', JSON.stringify(saved));
 });
 
 await check('no MarkdownX errors in browser console', async () => {

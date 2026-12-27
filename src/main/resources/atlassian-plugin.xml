@@ -70,6 +70,11 @@
         <url-pattern>/rest/markdownx/*</url-pattern>
     </servlet-filter>
 
+    <!-- After the login filters: limits how many diagrams one user asks for at once -->
+    <servlet-filter key="markdownx-concurrent-requests" name="MarkdownX concurrent requests limit" class="com.plainward.bitbucket.markdownx.web.ConcurrentRequestsFilter" location="before-dispatch" weight="10">
+        <url-pattern>/rest/markdownx/*</url-pattern>
+    </servlet-filter>
+
     <rest key="markdownx-rest" path="/markdownx" version="1.0">
         <package>com.plainward.bitbucket.markdownx.rest</package>
     </rest>

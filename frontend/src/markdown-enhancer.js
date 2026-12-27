@@ -12,7 +12,8 @@
  */
 
 import { DomObserver } from './utils/dom-observer.js';
-import { enhanceMermaid, prefetchMermaid } from './mermaid-enhancer.js';
+import { onPageThemeChange } from './utils/dark-theme.js';
+import { enhanceMermaid, prefetchMermaid, redrawMermaid } from './mermaid-enhancer.js';
 import { enhancePlantUml } from './plantuml-enhancer.js';
 import { enhanceMath } from './katex-enhancer.js';
 
@@ -112,6 +113,7 @@ function init() {
   });
 
   observer.start();
+  onPageThemeChange(() => redrawMermaid());
 
   log('Observer started');
 

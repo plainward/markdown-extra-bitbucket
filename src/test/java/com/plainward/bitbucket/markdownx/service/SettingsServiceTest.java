@@ -65,4 +65,20 @@ class SettingsServiceTest {
         service.saveSettings(update);
         assertEquals("default", service.getSettings().get("mermaidTheme"));
     }
+
+    @Test
+    void theDrawingTimeStaysWithinItsLimits() {
+        assertEquals(60, service.getDrawingSeconds());
+        service.saveSettings(Map.of(SettingsService.DRAWING_SECONDS, 120));
+        assertEquals(120, service.getDrawingSeconds());
+        for (Object wrong : new Object[]{9, 601, -20, 60.5, "", "abc", "99999999999", true}) {
+            assertNull(SettingsService.drawingSeconds(wrong), String.valueOf(wrong));
+            service.saveSettings(Map.of(SettingsService.DRAWING_SECONDS, wrong));
+        }
+        assertEquals(120, service.getDrawingSeconds());
+        store.replaceAll((key, value) -> "5000");
+        assertEquals(60, service.getDrawingSeconds(), "a wrong stored value");
+        assertEquals(10, SettingsService.drawingSeconds(10));
+        assertEquals(600, SettingsService.drawingSeconds("600"));
+    }
 }

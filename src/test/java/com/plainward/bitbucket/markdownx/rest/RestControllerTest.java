@@ -38,6 +38,7 @@ class RestControllerTest {
         // Bitbucket supplies the JAX-RS runtime. Only its API is on the test classpath.
         responses = mockStatic(Response.class);
         responses.when(() -> Response.status(any(Response.Status.class))).thenReturn(builder);
+        responses.when(() -> Response.status(anyInt())).thenReturn(builder);
         responses.when(() -> Response.ok(any())).thenReturn(builder);
         when(builder.build()).thenReturn(result);
     }
@@ -54,7 +55,8 @@ class RestControllerTest {
         when(auth.getCurrentUser()).thenReturn(user);
         when(auth.isAuthenticated()).thenReturn(true);
         when(settings.isPlantUmlEnabled()).thenReturn(true);
-        when(renderer.renderSvg(eq("alice"), eq("A -> B"), any(BooleanSupplier.class)))
+        when(settings.getDrawingSeconds()).thenReturn(60);
+        when(renderer.renderSvg(eq("alice"), eq("A -> B"), any(BooleanSupplier.class), eq(60)))
                 .thenThrow(new PlantUmlService.PlantUmlBusyException("busy"));
 
         assertSame(result, plant.renderPlantUml(DIAGRAM));
@@ -118,5 +120,29 @@ class RestControllerTest {
         assertSame(result, config.saveSettings(UPDATE));
         verify(settings).saveSettings(UPDATE);
         responses.verify(() -> Response.ok(Map.of("status", "saved")));
+    }
+
+    @Test
+    void usedUpDrawingTimeReturns429() throws Exception {
+        ApplicationUser user = mock(ApplicationUser.class);
+        when(user.getName()).thenReturn("alice");
+        when(auth.getCurrentUser()).thenReturn(user);
+        when(auth.isAuthenticated()).thenReturn(true);
+        when(settings.isPlantUmlEnabled()).thenReturn(true);
+        when(settings.getDrawingSeconds()).thenReturn(60);
+        when(renderer.renderSvg(eq("alice"), eq("A -> B"), any(BooleanSupplier.class), eq(60)))
+                .thenThrow(new PlantUmlService.PlantUmlLimitException("later"));
+        assertSame(result, plant.renderPlantUml(DIAGRAM));
+        responses.verify(() -> Response.status(429));
+        verify(builder).entity(Map.of("error", "later"));
+    }
+
+    @Test
+    void aWrongDrawingTimeIsNotSaved() {
+        when(auth.isAuthenticated()).thenReturn(true);
+        when(permissions.hasGlobalPermission(Permission.SYS_ADMIN)).thenReturn(true);
+        assertSame(result, config.saveSettings(Map.of(SettingsService.DRAWING_SECONDS, 5)));
+        responses.verify(() -> Response.status(Response.Status.BAD_REQUEST));
+        verifyNoInteractions(settings);
     }
 }

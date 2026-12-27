@@ -10,7 +10,7 @@ Enhanced Markdown rendering for Bitbucket Data Center: **Mermaid** diagrams, **P
 - **Mermaid diagrams** — 20+ diagram types (flowcharts, sequence, class, state, ER, Gantt, pie, git-graph, mindmap, timeline, C4, Sankey, XY, etc.). Rendered in the browser.
 - **PlantUML diagrams** — 15+ UML and non-UML diagram types. Rendered server-side to SVG.
 - **LaTeX math** — block (` ```math `) and inline (`$…$`, `$$…$$`) formulas via KaTeX.
-- **Mermaid themes** — default / dark / forest / neutral, selectable in plugin admin.
+- **Mermaid themes** — default / dark / forest / neutral, selectable in plugin admin. Default follows the light or dark theme of Bitbucket.
 
 Tested in the repository README and in the rendered view of a Markdown file. On Bitbucket 10, pull request descriptions and diffs show the diagram source instead of the diagram.
 
@@ -105,7 +105,7 @@ Two non-obvious choices are worth calling out:
 
 - **Mermaid renders inside a hidden `<iframe>`, then mounts into a Shadow DOM.** Bitbucket loads different CSS bundles per page context (`filebrowser` vs `fileContent`), and the page CSS corrupts Mermaid's `getBBox()` text measurements if it renders in an offscreen container on the host page. An iframe gives it a clean document.
 - **Rendering is locked down against stored XSS.** Anyone who can push Markdown controls the diagram source, so Mermaid runs with `securityLevel: 'strict'`, KaTeX with `trust: false`, and both Mermaid and PlantUML SVG are passed through DOMPurify and shown in a shadow root. PlantUML runs in its `SANDBOX` security profile (no file or URL includes).
-- **PlantUML never runs inside Bitbucket.** A diagram of a few dozen characters can use up any amount of memory, so each one is drawn by a Java process of its own: 256 MB of heap, 10 seconds, an empty environment, at most two at a time and one per user. When such a process runs out of memory or time, only that diagram fails.
+- **PlantUML never runs inside Bitbucket.** A diagram of a few dozen characters can use up any amount of memory, so each one is drawn by a Java process of its own: 256 MB of heap, 10 seconds, an empty environment, at most two at a time and one per user. When such a process runs out of memory or time, only that diagram fails. New diagrams of one user may take 60 seconds in five minutes on each node; the administrator can set 10 to 600.
 - **PlantUML needs free memory on the server.** A diagram is drawn only if there is room for it even when Bitbucket grows to its full size (`-Xmx`) at the same moment, plus 1 GB. For a Bitbucket with a 3 GB heap that is about 5 GB of free memory right after Bitbucket starts, and 4 GB for a 2 GB heap. Otherwise the page shows the source and the reason, and the settings page shows the numbers. The check needs Linux. Where the free memory cannot be determined, PlantUML does not draw.
 - **A reverse proxy must pass `Content-Length` on.** Requests that change something or draw a diagram are refused with 411 without it, because their size would be known only after reading them. Browsers always send it, and nginx and Apache pass it on by default.
 - **On servers with fewer than four processors one diagram is drawn at a time.** If several people keep it busy with slow diagrams, others may be asked to try again; Bitbucket itself is not affected.

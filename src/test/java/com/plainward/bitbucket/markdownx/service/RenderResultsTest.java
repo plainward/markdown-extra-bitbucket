@@ -84,6 +84,22 @@ class RenderResultsTest {
     }
 
     @Test
+    void aDiagramThatUsedUpTheMemoryGetsAnotherChanceLater() throws Exception {
+        PlantUmlService quick = new PlantUmlService(1, 2, 10_000, process, 300);
+        try {
+            when(process.render(anyString())).thenThrow(new PlantUmlProcess.OutOfMemoryException("too much memory")).thenReturn(SVG);
+            for (int i = 0; i < 2; i++) {
+                assertThrows(PlantUmlRenderException.class, () -> quick.renderSvg("alice", "A -> B", () -> true));
+            }
+            verify(process, times(1)).render(anyString());
+            Thread.sleep(400);
+            assertEquals(SVG, quick.renderSvg("alice", "A -> B", () -> true));
+        } finally {
+            quick.destroy();
+        }
+    }
+
+    @Test
     void threeStartErrorsPauseForFiveMinutesThenAllowANewAttempt() throws Exception {
         when(process.render(anyString())).thenThrow(new IOException(PRIVATE)).thenThrow(new IOException(PRIVATE))
                 .thenThrow(new IOException(PRIVATE)).thenReturn(SVG);

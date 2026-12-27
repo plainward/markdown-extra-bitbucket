@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.11] — 2026-12-27
+
+Same code as 1.0.10, built for Bitbucket 10 (`markdown-extra-1.0.11-bb10.jar`).
+
+## [1.0.10] — 2026-12-27
+
+For Bitbucket 8.19–9.x.
+
+### Added
+
+- On a dark Bitbucket page, Mermaid diagrams are drawn in dark colours on a dark card when the theme setting is Default. A diagram that sets colours of its own which would be hard to read there stays on the light card. Switching the theme redraws the diagrams without reloading the page.
+
+### Security
+
+- One user can ask for at most six PlantUML diagrams at the same time, also when the pictures are already in the cache. The next ones are answered with 503, and the page asks again.
+- New PlantUML diagrams of one user may take 60 seconds in five minutes on each node, so nobody can keep the renderer busy with one slow diagram after another. The administrator can set 10 to 600 seconds on the settings page. Pictures already in the cache do not count.
+- Requests without a signed-in user, other than reading the settings, are refused before their body is parsed.
+- A Mermaid diagram could leave its card and cover the Bitbucket page: Mermaid passes some settings of packet and radar diagrams into its CSS unchecked. The CSS of every diagram is now cleaned, so it cannot style the card, import styles or load files.
+- The title of a Mermaid error is shown as text, never as HTML.
+
+### Fixed
+
+- A diagram that used up its memory is tried again after five minutes, like one that took too long.
+- With the Dark theme chosen in the settings, or in the diagram itself, the labels were almost invisible on the light card. The card is now dark too.
+
 ## [1.0.9] — 2026-12-21
 
 Same code as 1.0.8. Atlassian Marketplace needs a unique version number per build, so the Bitbucket 10 JAR is released as 1.0.9 (`markdown-extra-1.0.9-bb10.jar`); Bitbucket 8.19–9.x stays on 1.0.8.

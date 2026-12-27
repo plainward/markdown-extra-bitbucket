@@ -16,11 +16,18 @@ import java.util.Map;
 @ExportAsService
 public class SettingsService {
 
+    /** PlantUML drawing time of one user in five minutes. A diagram takes 0.2-0.4 s, a hopeless one 10 s. */
+    public static final String DRAWING_SECONDS = "plantumlSecondsPerUser";
+    static final int DEFAULT_DRAWING_SECONDS = 60;
+    static final int MIN_DRAWING_SECONDS = 10;
+    static final int MAX_DRAWING_SECONDS = 600;
+
     private static final String PLUGIN_KEY = "com.plainward.bitbucket.markdown-extra";
     private static final java.util.Set<String> VALID_THEMES = java.util.Set.of("default", "dark", "forest", "neutral");
     private static final String KEY_MERMAID_ENABLED = PLUGIN_KEY + ".mermaid.enabled";
     private static final String KEY_PLANTUML_ENABLED = PLUGIN_KEY + ".plantuml.enabled";
     private static final String KEY_MATH_ENABLED = PLUGIN_KEY + ".math.enabled";
+    private static final String KEY_DRAWING_SECONDS = PLUGIN_KEY + ".plantuml.seconds";
     private static final String KEY_MERMAID_THEME = PLUGIN_KEY + ".mermaid.theme";
 
     private final PluginSettingsFactory pluginSettingsFactory;
@@ -41,12 +48,28 @@ public class SettingsService {
             result.put("plantumlEnabled", getBooleanSetting(settings, KEY_PLANTUML_ENABLED, true));
             result.put("mathEnabled", getBooleanSetting(settings, KEY_MATH_ENABLED, true));
             result.put("mermaidTheme", getStringSetting(settings, KEY_MERMAID_THEME, "default"));
+            Integer seconds = drawingSeconds(settings.get(KEY_DRAWING_SECONDS));
+            result.put(DRAWING_SECONDS, seconds == null ? DEFAULT_DRAWING_SECONDS : seconds);
             return result;
         });
     }
 
     public boolean isPlantUmlEnabled() {
         return Boolean.TRUE.equals(getSettings().get("plantumlEnabled"));
+    }
+
+    public int getDrawingSeconds() {
+        return (Integer) getSettings().get(DRAWING_SECONDS);
+    }
+
+    /** The number if it is a whole one within the limits, otherwise null. */
+    public static Integer drawingSeconds(Object value) {
+        String text = String.valueOf(value);
+        if (!text.matches("[0-9]{1,4}")) {
+            return null;
+        }
+        int seconds = Integer.parseInt(text);
+        return seconds < MIN_DRAWING_SECONDS || seconds > MAX_DRAWING_SECONDS ? null : seconds;
     }
 
     public void saveSettings(Map<String, Object> newSettings) {
@@ -66,6 +89,10 @@ public class SettingsService {
                 if (VALID_THEMES.contains(theme)) {
                     settings.put(KEY_MERMAID_THEME, theme);
                 }
+            }
+            Integer seconds = drawingSeconds(newSettings.get(DRAWING_SECONDS));
+            if (seconds != null) {
+                settings.put(KEY_DRAWING_SECONDS, String.valueOf(seconds));
             }
             return null;
         });

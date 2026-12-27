@@ -165,9 +165,9 @@ class RenderQueueTest {
         start(1);
         assertEquals(21_000L, field(service, "waitMs").getLong(service));
         // Enter the second wait with the user's time already spent.
-        Method run = PlantUmlService.class.getDeclaredMethod("run", String.class, BooleanSupplier.class, long.class);
+        Method run = PlantUmlService.class.getDeclaredMethod("run", String.class, String.class, BooleanSupplier.class, long.class);
         run.setAccessible(true);
-        Future<?> expired = callers.submit(() -> run.invoke(service, "expired", (BooleanSupplier) () -> true, System.nanoTime()));
+        Future<?> expired = callers.submit(() -> run.invoke(service, "bob", "expired", (BooleanSupplier) () -> true, System.nanoTime()));
         ExecutionException ex = assertThrows(ExecutionException.class, () -> expired.get(2, SECONDS));
         assertInstanceOf(InvocationTargetException.class, ex.getCause());
         assertInstanceOf(PlantUmlBusyException.class, ex.getCause().getCause());

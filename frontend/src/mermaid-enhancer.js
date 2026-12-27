@@ -15,6 +15,7 @@ import { takeBlocks } from './utils/pending.js';
 import { withTimeout } from './utils/timeout.js';
 import { addSourceToggle } from './utils/source-toggle.js';
 import { createSvgHost } from './utils/svg-host.js';
+import { isDarkDiagram, pickTheme } from './utils/dark-theme.js';
 
 const FONTS_TIMEOUT_MS = 3000;
 const RENDER_TIMEOUT_MS = 30000;
@@ -46,6 +47,28 @@ function log(msg, ...args) {
 let renderIframe = null;
 let renderIframeReady = null;
 
+function initialize(iframeMermaid, theme) {
+  const config = {
+    startOnLoad: false,
+    theme,
+    // 'strict' disables click callbacks, javascript: links, event handlers
+    // and scripts in labels. Images and https links stay, as in Markdown. The SVG ends up in the host page's Shadow DOM, which does not
+    // sandbox scripts, so anything looser is stored XSS for repo writers.
+    securityLevel: 'strict',
+    // Settings a diagram may not change with %%{init}%% or front matter:
+    // Mermaid's defaults plus the ones that carry raw CSS.
+    secure: [
+      'secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
+      'themeCSS', 'fontFamily', 'altFontFamily',
+    ],
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    flowchart: { useMaxWidth: false },
+    sequence: { useMaxWidth: false },
+  };
+  log('iframe mermaid.initialize:', JSON.stringify(config));
+  iframeMermaid.initialize(config);
+}
+
 /**
  * Inserts the frame and waits for its load event. Older Firefox (130 and ESR of
  * that time) first gives a new frame a temporary document and replaces it a moment
@@ -60,7 +83,7 @@ function insertFrame(iframe) {
   return withTimeout(loaded, FRAME_TIMEOUT_MS, 'the rendering frame did not open');
 }
 
-function getOrCreateRenderIframe(theme) {
+function getOrCreateRenderIframe() {
   if (renderIframe && renderIframe.parentElement && renderIframe.contentWindow?.mermaid) {
     return Promise.resolve(renderIframe);
   }
@@ -87,25 +110,6 @@ function getOrCreateRenderIframe(theme) {
     }).then(() => {
       const iframeMermaid = iframe.contentWindow?.mermaid;
       if (!iframeMermaid) throw new Error('the rendering frame was removed');
-      const config = {
-        startOnLoad: false,
-        theme: theme,
-        // 'strict' disables click callbacks, javascript: links, event handlers
-        // and scripts in labels. Images and https links stay, as in Markdown. The SVG ends up in the host page's Shadow DOM, which does not
-        // sandbox scripts, so anything looser is stored XSS for repo writers.
-        securityLevel: 'strict',
-        // Settings a diagram may not change with %%{init}%% or front matter:
-        // Mermaid's defaults plus the ones that carry raw CSS.
-        secure: [
-          'secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
-          'themeCSS', 'fontFamily', 'altFontFamily',
-        ],
-        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-        flowchart: { useMaxWidth: false },
-        sequence: { useMaxWidth: false },
-      };
-      log('iframe mermaid.initialize:', JSON.stringify(config));
-      iframeMermaid.initialize(config);
       renderIframe = iframe;
       renderIframeReady = null;
       resolve(iframe);
@@ -128,6 +132,103 @@ export function prefetchMermaid() {
 }
 
 let renderCounter = 0;
+let lastDraw = Promise.resolve();
+// What is on the page, to draw it again when the page theme changes.
+const drawn = new WeakMap();
+
+/** One at a time: the theme is set for the whole frame, so two drawings must not overlap. */
+function draw(source, theme) {
+  const result = lastDraw.then(() => drawNow(source, theme));
+  lastDraw = result.catch(() => {});
+  return result;
+}
+
+async function drawNow(source, theme) {
+  let iframe;
+  try {
+    // Mermaid uses getBBox() for text measurement, so wait for fonts, but not forever.
+    const fonts = withTimeout(Promise.resolve(document.fonts && document.fonts.ready), FONTS_TIMEOUT_MS, 'fonts')
+      .catch(() => {});
+    // Asked for every diagram: the frame may have been removed in the meantime.
+    [iframe] = await Promise.all([getOrCreateRenderIframe(), fonts]);
+  } catch (err) {
+    throw Object.assign(new Error((err && err.message) || String(err)), { title: 'Mermaid could not be loaded:' });
+  }
+
+  const iframeMermaid = iframe.contentWindow?.mermaid;
+  const iframeDoc = iframe.contentDocument;
+  if (!iframeMermaid || !iframeDoc) throw new Error('the rendering frame was removed');
+  const id = `markdownx-mermaid-${++renderCounter}`;
+  initialize(iframeMermaid, theme);
+
+  // Render inside the iframe — completely isolated from page CSS
+  const renderContainer = iframeDoc.createElement('div');
+  iframeDoc.body.appendChild(renderContainer);
+
+  let svg;
+  let dark;
+  try {
+    ({ svg } = await withTimeout(iframeMermaid.render(id, source, renderContainer), RENDER_TIMEOUT_MS, RENDER_TIMEOUT));
+    dark = isDarkDiagram(iframeMermaid.mermaidAPI?.getConfig());
+  } catch (err) {
+    // Mermaid renders one diagram at a time; a stuck one would block the next.
+    if (err.message === RENDER_TIMEOUT) {
+      iframe.remove();
+      renderIframe = null;
+      err.title = 'Mermaid error:';
+    }
+    throw err;
+  } finally {
+    renderContainer.remove();
+  }
+  log('render done, svg length =', svg.length);
+
+  // Wide chart types should fill the container width
+  const isWideChart = /^\s*(gantt|pie|journey|gitGraph)/i.test(source);
+  const svgHost = createSvgHost(svg, PURIFY, isWideChart
+    ? 'svg{width:100%;height:auto}'
+    : 'svg{max-width:100%;height:auto}', { externalImages: true });  // allowed as in Markdown itself
+  if (!svgHost) throw new Error('no diagram was produced');
+
+  // Log SVG attributes for diagnostics
+  if (_debug) {
+    const svgEl = svgHost.shadowRoot.querySelector('svg');
+    if (svgEl) {
+      log('SVG attrs — width:', svgEl.getAttribute('width'),
+          'height:', svgEl.getAttribute('height'),
+          'viewBox:', svgEl.getAttribute('viewBox'));
+    }
+  }
+  return { svgHost, dark };
+}
+
+let redrawing = false;
+let redrawAgain = false;
+
+/** Draws again the diagrams whose theme no longer fits the page. An open source stays open. */
+export async function redrawMermaid() {
+  redrawAgain = true;
+  if (redrawing) return;
+  redrawing = true;
+  while (redrawAgain) {
+    redrawAgain = false;
+    for (const wrapper of document.querySelectorAll('.markdownx-mermaid-diagram')) {
+      const old = drawn.get(wrapper);
+      if (!old || !wrapper.isConnected) continue;
+      const theme = pickTheme(old.themeSetting, old.source);
+      if (theme === old.theme) continue;
+      try {
+        const { svgHost, dark } = await draw(old.source, theme);
+        old.svgHost.replaceWith(svgHost);
+        wrapper.classList.toggle('markdownx-dark', dark);
+        drawn.set(wrapper, { ...old, theme, svgHost });
+      } catch (err) {
+        log('redraw failed, the old picture stays:', err.message);
+      }
+    }
+  }
+  redrawing = false;
+}
 
 /** Resolves to true if a block has changed while it was being rendered and needs another pass. */
 export async function enhanceMermaid(container, settings) {
@@ -145,11 +246,7 @@ export async function enhanceMermaid(container, settings) {
   const blocks = takeBlocks(codeBlocks, processedBlocks);
   if (blocks.length === 0) return false;
 
-  const theme = (settings && settings.mermaidTheme) || 'default';
-  // Mermaid uses getBBox() for text measurement, so wait for fonts, but not forever.
-  const fonts = withTimeout(Promise.resolve(document.fonts && document.fonts.ready), FONTS_TIMEOUT_MS, 'fonts')
-    .catch(() => {});
-
+  const themeSetting = (settings && settings.mermaidTheme) || 'default';
   const breathe = createBreather();
   for (const { source, pending } of blocks) {
     await breathe();
@@ -159,81 +256,32 @@ export async function enhanceMermaid(container, settings) {
     }
     log('enhanceMermaid: rendering diagram, source length =', source.length);
 
-    let iframe;
     try {
-      // Asked for every diagram: the frame may have been removed in the meantime.
-      [iframe] = await Promise.all([getOrCreateRenderIframe(theme), fonts]);
-    } catch (err) {
-      pending.fail(errorBox('Mermaid could not be loaded:', err));
-      continue;
-    }
-
-    try {
-      const iframeMermaid = iframe.contentWindow?.mermaid;
-      const iframeDoc = iframe.contentDocument;
-      if (!iframeMermaid || !iframeDoc) throw new Error('the rendering frame was removed');
-      const id = `markdownx-mermaid-${++renderCounter}`;
-
-      // Render inside the iframe — completely isolated from page CSS
-      const renderContainer = iframeDoc.createElement('div');
-      iframeDoc.body.appendChild(renderContainer);
-
-      let svg;
-      try {
-        ({ svg } = await withTimeout(iframeMermaid.render(id, source, renderContainer), RENDER_TIMEOUT_MS, RENDER_TIMEOUT));
-      } catch (err) {
-        // Mermaid renders one diagram at a time; a stuck one would block the next.
-        if (err.message === RENDER_TIMEOUT) {
-          iframe.remove();
-          renderIframe = null;
-        }
-        throw err;
-      } finally {
-        renderContainer.remove();
-      }
-
-      log('render done, svg length =', svg.length);
-
+      const theme = pickTheme(themeSetting, source);
+      const { svgHost, dark } = await draw(source, theme);
       const wrapper = document.createElement('div');
       wrapper.className = 'markdownx-mermaid-diagram';
-
-      // Wide chart types should fill the container width
-      const isWideChart = /^\s*(gantt|pie|journey|gitGraph)/i.test(source);
-      const svgHost = createSvgHost(svg, PURIFY, isWideChart
-        ? 'svg{width:100%;height:auto}'
-        : 'svg{max-width:100%;height:auto}', { externalImages: true });  // allowed as in Markdown itself
-      if (!svgHost) throw new Error('no diagram was produced');
       wrapper.appendChild(svgHost);
-
-      // Log SVG attributes for diagnostics
-      if (_debug) {
-        const svgEl = svgHost.shadowRoot.querySelector('svg');
-        if (svgEl) {
-          log('SVG attrs — width:', svgEl.getAttribute('width'),
-              'height:', svgEl.getAttribute('height'),
-              'viewBox:', svgEl.getAttribute('viewBox'));
-        }
-      }
-
+      wrapper.classList?.toggle('markdownx-dark', dark);
       addSourceToggle(wrapper, source);
-
+      drawn.set(wrapper, { source, themeSetting, theme, svgHost });
       pending.done(wrapper);
     } catch (err) {
-      pending.fail(errorBox(err.message === RENDER_TIMEOUT ? 'Mermaid error:' : 'Mermaid syntax error:', err));
+      pending.fail(errorBox(err.title || 'Mermaid syntax error:', err));
     }
   }
+  redrawMermaid();  // the page theme may have changed in the meantime
   return blocks.some(({ pending }) => pending.needsAnotherPass());
 }
 
 function errorBox(title, err) {
   const div = document.createElement('div');
   div.className = 'markdownx-mermaid-error';
-  div.innerHTML = `<strong>${title}</strong><pre>${escapeHtml((err && err.message) || String(err))}</pre>`;
+  // Both may repeat text of the diagram, so nothing here is parsed as HTML.
+  const strong = document.createElement('strong');
+  strong.textContent = title;
+  const pre = document.createElement('pre');
+  pre.textContent = (err && err.message) || String(err);
+  div.append(strong, pre);
   return div;
-}
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
 }

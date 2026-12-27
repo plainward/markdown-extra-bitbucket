@@ -62,6 +62,13 @@
                 </div>
                 <div class="feature">
                     <div class="feature-info">
+                        <label class="feature-name" for="plantumlSecondsPerUser">PlantUML Drawing Time per User</label>
+                        <div class="feature-desc">Seconds one user's new diagrams may take in five minutes on each node, from 10 to 600. Most diagrams take less than half a second. Pictures already in the cache do not count.</div>
+                    </div>
+                    <input type="number" id="plantumlSecondsPerUser" class="theme-select" min="10" max="600" step="1">
+                </div>
+                <div class="feature">
+                    <div class="feature-info">
                         <span class="feature-name">LaTeX Math</span>
                         <div class="feature-desc">Render mathematical formulas with KaTeX</div>
                     </div>

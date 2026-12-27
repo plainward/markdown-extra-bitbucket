@@ -81,6 +81,36 @@
   word-break: break-word;
 }
 
+/* A diagram drawn with light text, on a page with any theme. */
+.markdownx-mermaid-diagram.markdownx-dark {
+  background: #1f1f21;
+  border-color: #42454a;
+}
+
+.markdownx-dark .markdownx-source-toggle,
+.markdownx-dark .markdownx-source-copy {
+  color: #cecfd2;
+  background: #2b2c2f;
+  border-color: #55585e;
+}
+
+.markdownx-dark .markdownx-source-toggle:hover,
+.markdownx-dark .markdownx-source-copy:hover {
+  background: #3a3c40;
+}
+
+.markdownx-dark .markdownx-source {
+  color: #cecfd2;
+  background: #2b2c2f;
+  border-color: #42454a;
+}
+
+.markdownx-dark .markdownx-source code {
+  color: inherit;
+  background: none;
+  border: none;
+}
+
 /* ==================== PlantUML ==================== */
 
 .markdownx-plantuml-diagram {
@@ -142,6 +172,12 @@
   border-radius: 6px;
   color: #586069;
   font-size: 13px;
+}
+
+html[data-color-mode='dark'] .markdownx-pending {
+  background: #1f1f21;
+  border-color: #42454a;
+  color: #a9abaf;
 }
 
 /* The text appears only if rendering takes a noticeable time. */

@@ -86,6 +86,8 @@ if [ -n "$task" ]; then
   for i in $(seq 1 60); do
     status=$(curl -s -u "$ADMIN" "$BB_URL$task" || true)
     echo "$status" | grep -q '"done":true' && break
+    # A finished task answers with a redirect and no body. The next step checks the plugin itself.
+    [ -z "$status" ] && break
     sleep 3
   done
   if echo "$status" | grep -q 'install.err'; then

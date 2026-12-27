@@ -50,6 +50,7 @@
             t.addEventListener('click', function() { this.classList.toggle('on'); });
         }
         document.getElementById('mermaidTheme').value = s.mermaidTheme || 'default';
+        document.getElementById('plantumlSecondsPerUser').value = s.plantumlSecondsPerUser || 60;
     }).catch(showLoadError);
 
     // Is there enough memory on the server for PlantUML?
@@ -84,6 +85,12 @@
             el.className = 'error';
             el.textContent = msg || 'Failed to save settings';
         }
+        var seconds = Number(document.getElementById('plantumlSecondsPerUser').value);
+        if (seconds % 1 !== 0 || seconds < 10 || seconds > 600) {
+            showSaveError('The PlantUML drawing time must be a whole number from 10 to 600');
+            return;
+        }
+        settings.plantumlSecondsPerUser = seconds;
         api('PUT', '/settings', settings).then(function(r) {
             if (r.ok) {
                 el.style.display = '';

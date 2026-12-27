@@ -40,7 +40,7 @@ public class SettingsRestController {
 
     /**
      * Readable by everyone: pages of public repositories need to know what is turned
-     * off. The four values (three switches and a theme) are not confidential.
+     * off. The values (three switches, a theme and a time limit) are not confidential.
      */
     @GET
     @AnonymousAllowed
@@ -58,6 +58,12 @@ public class SettingsRestController {
         if (!isSystemAdmin()) {
             return Response.status(Response.Status.FORBIDDEN)
                     .entity("{\"error\":\"System admin access required\"}")
+                    .build();
+        }
+        if (newSettings.containsKey(SettingsService.DRAWING_SECONDS)
+                && SettingsService.drawingSeconds(newSettings.get(SettingsService.DRAWING_SECONDS)) == null) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity("{\"error\":\"The drawing time must be a whole number from 10 to 600\"}")
                     .build();
         }
         settingsService.saveSettings(newSettings);

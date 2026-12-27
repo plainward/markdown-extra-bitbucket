@@ -22,6 +22,9 @@ public class PlantUmlRestController {
     private final PlantUmlService plantUmlService;
     private final SettingsService settingsService;
     private final AuthenticationContext authenticationContext;
+    /** Not in Response.Status of the older JAX-RS. */
+    private static final int TOO_MANY_REQUESTS = 429;
+
     private final PermissionService permissionService;
 
     @Inject
@@ -72,7 +75,7 @@ public class PlantUmlRestController {
 
         try {
             String svg = plantUmlService.renderSvg(authenticationContext.getCurrentUser().getName(), source,
-                    settingsService::isPlantUmlEnabled);
+                    settingsService::isPlantUmlEnabled, settingsService.getDrawingSeconds());
             Map<String, String> result = new HashMap<>();
             result.put("svg", svg);
             return Response.ok(result).build();
@@ -80,6 +83,10 @@ public class PlantUmlRestController {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getMessage());
             return Response.status(Response.Status.SERVICE_UNAVAILABLE).entity(error).build();
+        } catch (PlantUmlService.PlantUmlLimitException e) {
+            Map<String, String> error = new HashMap<>();
+            error.put("error", e.getMessage());
+            return Response.status(TOO_MANY_REQUESTS).entity(error).build();
         } catch (PlantUmlService.PlantUmlRenderException e) {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getMessage());

@@ -41,9 +41,11 @@ public class PlantUmlService implements DisposableBean {
     static final int MAX_RENDERS_PER_USER = 3;
     static final int MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
 
+    static final int DRAWING_PERIOD_MINUTES = 5;
+
     static final int MAX_FAILED_STARTS = 3;
     private static final int PAUSE_MINUTES = 5;
-    /** A diagram that took too long is not tried again before this time, so that it cannot keep the server busy. */
+    /** A diagram that took too long or too much memory is not tried again before this time, so that it cannot keep the server busy. */
     private static final long RETRY_MS = TimeUnit.MINUTES.toMillis(5);
     private static final long END_TIMEOUT_MS = 6000;
     private static final String NO_MEMORY = "Not drawn: the server does not have enough free memory for PlantUML."
@@ -66,6 +68,7 @@ public class PlantUmlService implements DisposableBean {
     private final Set<FutureTask<String>> tasks = ConcurrentHashMap.newKeySet();
     private final Map<String, User> users = new ConcurrentHashMap<>();
     private final Results results = new Results();
+    private final DrawingTime drawingTime = new DrawingTime(TimeUnit.MINUTES.toNanos(DRAWING_PERIOD_MINUTES), System::nanoTime);
     private final AtomicInteger failedStarts = new AtomicInteger();
     private volatile long pausedUntil;
     private volatile long nextMemoryWarning = System.nanoTime();
@@ -97,11 +100,17 @@ public class PlantUmlService implements DisposableBean {
         return processors < PROCESSORS_FOR_TWO ? 1 : MAX_CONCURRENT_RENDERS;
     }
 
+    /** With the largest limit. */
+    String renderSvg(String user, String source, BooleanSupplier enabled) throws PlantUmlRenderException {
+        return renderSvg(user, source, enabled, SettingsService.MAX_DRAWING_SECONDS);
+    }
+
     /**
-     * @param user    whoever asks, for the limit per user
-     * @param enabled asked again right before drawing: an administrator may have turned PlantUML off meanwhile
+     * @param user           whoever asks, for the limits per user
+     * @param enabled        asked again right before drawing: an administrator may have turned PlantUML off meanwhile
+     * @param drawingSeconds how long this user's diagrams may be drawn in DRAWING_PERIOD_MINUTES; cached ones are free
      */
-    public String renderSvg(String user, String source, BooleanSupplier enabled) throws PlantUmlRenderException {
+    public String renderSvg(String user, String source, BooleanSupplier enabled, int drawingSeconds) throws PlantUmlRenderException {
         if (source == null || source.trim().isEmpty()) {
             throw new PlantUmlRenderException("Empty PlantUML source");
         }
@@ -134,7 +143,12 @@ public class PlantUmlService implements DisposableBean {
                 throw new PlantUmlBusyException("Too many PlantUML diagrams at once, try again later");
             }
             try {
-                return run(finalSource, enabled, deadline);
+                long wait = drawingTime.wait(user, TimeUnit.SECONDS.toNanos(drawingSeconds));
+                if (wait > 0) {
+                    throw new PlantUmlLimitException("Not drawn: your diagrams have used up their drawing time."
+                            + " Reload the page in " + (TimeUnit.NANOSECONDS.toMinutes(wait) + 1) + " min.");
+                }
+                return run(user, finalSource, enabled, deadline);
             } finally {
                 who.turn.release();
             }
@@ -152,9 +166,9 @@ public class PlantUmlService implements DisposableBean {
         }
     }
 
-    private String run(String source, BooleanSupplier enabled, long deadline)
+    private String run(String user, String source, BooleanSupplier enabled, long deadline)
             throws PlantUmlRenderException, InterruptedException {
-        FutureTask<String> task = new FutureTask<>(() -> doRender(source, enabled));
+        FutureTask<String> task = new FutureTask<>(() -> doRender(user, source, enabled));
         CountDownLatch ended = new CountDownLatch(1);
         Runnable job = () -> {
             try {
@@ -231,9 +245,8 @@ public class PlantUmlService implements DisposableBean {
 
     /**
      * Pictures that were drawn lately, and diagrams that failed, so that opening a page
-     * again costs nothing. The result depends on the source alone, not on who asks. Only a
-     * diagram that took too long also depends on how busy the server was, so it gets another
-     * chance later.
+     * again costs nothing. The result depends on the source alone, not on who asks. A
+     * diagram that took too long or too much memory gets another chance later.
      */
     private static final class Results {
         private static final int MAX_CHARS = 8 * 1024 * 1024;
@@ -302,7 +315,7 @@ public class PlantUmlService implements DisposableBean {
         return source.substring(0, eol + 1) + "!pragma layout smetana\n" + source.substring(eol + 1);
     }
 
-    private String doRender(String source, BooleanSupplier enabled)
+    private String doRender(String user, String source, BooleanSupplier enabled)
             throws PlantUmlRenderException, InterruptedException {
         // Both may have changed while the diagram was waiting in the queue.
         checkPause();
@@ -314,6 +327,7 @@ public class PlantUmlService implements DisposableBean {
         if (drawn != null) {
             return drawn;
         }
+        long start = System.nanoTime();
         try {
             String svg = process.render(source);
             failedStarts.set(0);
@@ -321,8 +335,8 @@ public class PlantUmlService implements DisposableBean {
             return svg;
         } catch (PlantUmlProcess.FailedException e) {
             failedStarts.set(0);
-            boolean timedOut = e instanceof PlantUmlProcess.TimedOutException;
-            results.put(source, new Failure(e.getMessage(), timedOut ? TimeUnit.MILLISECONDS.toNanos(retryMs) : 0));
+            boolean again = e instanceof PlantUmlProcess.TimedOutException || e instanceof PlantUmlProcess.OutOfMemoryException;
+            results.put(source, new Failure(e.getMessage(), again ? TimeUnit.MILLISECONDS.toNanos(retryMs) : 0));
             throw new PlantUmlRenderException(e.getMessage());
         } catch (PlantUmlProcess.NoMemoryException e) {
             // Not the fault of the diagram, and the check costs little, so drawing resumes as
@@ -348,6 +362,8 @@ public class PlantUmlService implements DisposableBean {
             throw new PlantUmlRenderException(CANNOT_DRAW, e);
         } catch (IOException e) {
             throw cannotStart(e);
+        } finally {
+            drawingTime.add(user, System.nanoTime() - start);
         }
     }
 
@@ -398,6 +414,13 @@ public class PlantUmlService implements DisposableBean {
 
         public PlantUmlRenderException(String message, Throwable cause) {
             super(message, cause);
+        }
+    }
+
+    /** The user has used up the drawing time. Asking again soon does not help, unlike after PlantUmlBusyException; maps to HTTP 429. */
+    public static class PlantUmlLimitException extends PlantUmlRenderException {
+        public PlantUmlLimitException(String message) {
+            super(message);
         }
     }
 

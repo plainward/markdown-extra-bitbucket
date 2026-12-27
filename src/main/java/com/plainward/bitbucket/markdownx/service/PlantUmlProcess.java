@@ -46,6 +46,13 @@ class PlantUmlProcess {
         }
     }
 
+    /** The diagram used up the memory of its process. Tried again later, like one that took too long. */
+    static final class OutOfMemoryException extends FailedException {
+        OutOfMemoryException(String message) {
+            super(message);
+        }
+    }
+
     /** The process started but ended in a way that does not tell whose fault it was. */
     static final class UnclearException extends IOException {
         UnclearException(String message) {
@@ -185,7 +192,7 @@ class PlantUmlProcess {
             throw new FailedException("The diagram is too large");
         }
         if (exit == EXIT_OUT_OF_MEMORY) {
-            throw new FailedException("The diagram needs too much memory");
+            throw new OutOfMemoryException("The diagram needs too much memory");
         }
         if (exit == EXIT_TIME_LIMIT) {
             throw new TimedOutException("PlantUML rendering timed out");

@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { cleanCss } from './clean-css.js';
 
 /**
  * Cleans a rendered SVG and puts it into a shadow root, so that Bitbucket's CSS
@@ -16,6 +17,8 @@ export function createSvgHost(svg, purifyOptions, svgStyle, { externalImages = f
   const style = document.createElement('style');
   style.textContent = `:host{display:block;text-align:center}${svgStyle}`;
   const diagram = DOMPurify.sanitize(svg || '', { ...purifyOptions, RETURN_DOM_FRAGMENT: true });
+  for (const el of diagram.querySelectorAll('style')) el.textContent = cleanCss(el.textContent);
+  for (const el of diagram.querySelectorAll('[style]')) el.setAttribute('style', cleanCss(el.getAttribute('style')));
   if (!externalImages) {
     // Opening a page must not tell another server about it.
     for (const image of diagram.querySelectorAll('image, feImage')) {
