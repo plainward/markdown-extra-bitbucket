@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.13] — 2026-12-27
+
+Same code as 1.0.12, built for Bitbucket 10 (`markdown-extra-1.0.13-bb10.jar`).
+
+## [1.0.12] — 2026-12-27
+
+For Bitbucket 8.19–9.x.
+
+### Added
+
+- The licenses of the app and of all software inside it are in the JAR: `META-INF/LICENSE.txt`, `META-INF/THIRD-PARTY-NOTICES.txt` and `META-INF/licenses`.
+
+### Removed
+
+- Parts of PlantUML under the GPL or LGPL, or without a clear license: ditaa diagrams, the theme `sunlust` and the libraries `adaml`, `classy`, `classy-c4`, `cloudogu`, `edgy`, `elastic`, `gcp`, `ibm`, `osa` and `osa2`. The PDF writer and the Windows build of Graphviz, which the app never used, are gone too.
+
 ## [1.0.11] — 2026-12-27
 
 Same code as 1.0.10, built for Bitbucket 10 (`markdown-extra-1.0.11-bb10.jar`).

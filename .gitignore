@@ -14,6 +14,9 @@ src/main/resources/static/markdownx-enhancer/markdown-enhancer-min.js
 src/main/resources/static/markdownx-enhancer/markdownx-min.css
 src/main/resources/static/lib/mermaid/mermaid.min.js
 src/main/resources/static/lib/katex/
+src/main/resources/META-INF/LICENSE.txt
+src/main/resources/META-INF/THIRD-PARTY-NOTICES.txt
+src/main/resources/META-INF/licenses/
 
 # IDE
 .idea/

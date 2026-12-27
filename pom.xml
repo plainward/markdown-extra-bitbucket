@@ -6,7 +6,7 @@
 
     <groupId>com.plainward.bitbucket</groupId>
     <artifactId>markdown-extra</artifactId>
-    <version>1.0.11</version>
+    <version>1.0.13</version>
     <packaging>atlassian-plugin</packaging>
 
     <name>Markdown Extra for Bitbucket (MarkdownX)</name>
@@ -317,10 +317,47 @@
                                     <groupId>net.sourceforge.plantuml</groupId>
                                     <artifactId>plantuml-asl</artifactId>
                                     <version>${plantuml.version}</version>
-                                    <outputDirectory>${project.build.outputDirectory}/plantuml</outputDirectory>
+                                    <outputDirectory>${project.build.directory}/plantuml-original</outputDirectory>
                                     <destFileName>plantuml.jar</destFileName>
                                 </artifactItem>
                             </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Without the parts under the GPL and LGPL, without a clear license, or of no use here.
+                 The list is also in licenses/plantuml/README.txt, which goes into the app. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>trim-plantuml</id>
+                        <phase>generate-resources</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <mkdir dir="${project.build.outputDirectory}/plantuml"/>
+                                <zip destfile="${project.build.outputDirectory}/plantuml/plantuml.jar" level="9">
+                                    <zipfileset src="${project.build.directory}/plantuml-original/plantuml.jar">
+                                        <exclude name="org/**"/>
+                                        <exclude name="net/sourceforge/plantuml/windowsdot/graphviz.dat"/>
+                                        <exclude name="themes/puml-theme-sunlust.puml"/>
+                                        <exclude name="stdlib/adaml/**"/>
+                                        <exclude name="stdlib/classy/**"/>
+                                        <exclude name="stdlib/classy-c4/**"/>
+                                        <exclude name="stdlib/cloudogu/**"/>
+                                        <exclude name="stdlib/edgy/**"/>
+                                        <exclude name="stdlib/elastic/**"/>
+                                        <exclude name="stdlib/gcp/**"/>
+                                        <exclude name="stdlib/ibm/**"/>
+                                        <exclude name="stdlib/osa/**"/>
+                                        <exclude name="stdlib/osa2/**"/>
+                                    </zipfileset>
+                                </zip>
+                            </target>
                         </configuration>
                     </execution>
                 </executions>

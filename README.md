@@ -108,7 +108,7 @@ Two non-obvious choices are worth calling out:
 - **PlantUML never runs inside Bitbucket.** A diagram of a few dozen characters can use up any amount of memory, so each one is drawn by a Java process of its own: 256 MB of heap, 10 seconds, an empty environment, at most two at a time and one per user. When such a process runs out of memory or time, only that diagram fails. New diagrams of one user may take 60 seconds in five minutes on each node; the administrator can set 10 to 600.
 - **PlantUML needs free memory on the server.** A diagram is drawn only if there is room for it even when Bitbucket grows to its full size (`-Xmx`) at the same moment, plus 1 GB. For a Bitbucket with a 3 GB heap that is about 5 GB of free memory right after Bitbucket starts, and 4 GB for a 2 GB heap. Otherwise the page shows the source and the reason, and the settings page shows the numbers. The check needs Linux. Where the free memory cannot be determined, PlantUML does not draw.
 - **A reverse proxy must pass `Content-Length` on.** Requests that change something or draw a diagram are refused with 411 without it, because their size would be known only after reading them. Browsers always send it, and nginx and Apache pass it on by default.
-- **On servers with fewer than four processors one diagram is drawn at a time.** If several people keep it busy with slow diagrams, others may be asked to try again; Bitbucket itself is not affected.
+- **On servers with fewer than four processors one diagram is drawn at a time.** If several people keep it busy with slow diagrams, others may be asked to try again.
 - **Built JS is named `*-min.js` to bypass the AMPS YUI Compressor.** The compressor is ES3-only and silently destroys the ES6+ output from Vite; AMPS skips any filename with the `-min` suffix.
 
 ## Development
@@ -159,4 +159,6 @@ Please report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
-Bundled third-party libraries: PlantUML (`plantuml-asl`, Apache-2.0), Mermaid (MIT), KaTeX (MIT), DOMPurify (Apache-2.0 / MPL-2.0).
+The app contains PlantUML (`plantuml-asl`, Apache-2.0), Mermaid (MIT), KaTeX (MIT) with its fonts (OFL-1.1) and DOMPurify (Apache-2.0 / MPL-2.0). These contain further software under licenses of their own. The full list with all texts is in every JAR: `META-INF/THIRD-PARTY-NOTICES.txt` and `META-INF/licenses`. The build writes it (`frontend/scripts/notices.js`) and stops if a bundled npm package has no license text.
+
+The PlantUML file is the published one without its parts under the GPL and LGPL, those without a clear license and those of no use here; see [licenses/plantuml/README.txt](licenses/plantuml/README.txt).

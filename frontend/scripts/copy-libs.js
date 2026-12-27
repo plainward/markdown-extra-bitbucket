@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { writeNotices } = require('./notices');
 
 const STATIC_LIB = path.resolve(__dirname, '../../src/main/resources/static/lib');
 
@@ -22,12 +23,13 @@ function copyFile(src, destDir, destName) {
 console.log('Bundling mermaid.js...');
 // Built here, not copied: the ready-made mermaid.min.js carries its own, older
 // DOMPurify. This way Mermaid gets the version pinned in package-lock.json.
-require('esbuild').buildSync({
+const { metafile } = require('esbuild').buildSync({
   stdin: { contents: "import mermaid from 'mermaid'; window.mermaid = mermaid;", resolveDir: __dirname },
   bundle: true,
   minify: true,
   format: 'iife',
   legalComments: 'eof',
+  metafile: true,
   outfile: path.join(STATIC_LIB, 'mermaid', 'mermaid.min.js'),
 });
 
@@ -47,5 +49,9 @@ if (fs.existsSync(katexFontsDir)) {
   }
   console.log(`  Copied ${fonts.length} KaTeX font files`);
 }
+
+console.log('Writing licenses...');
+const [bundle] = Object.values(metafile.outputs);
+writeNotices(Object.keys(bundle.inputs).filter((file) => bundle.inputs[file].bytesInOutput));
 
 console.log('Libraries copied successfully.');

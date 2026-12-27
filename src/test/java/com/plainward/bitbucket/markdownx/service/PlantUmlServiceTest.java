@@ -49,6 +49,52 @@ class PlantUmlServiceTest {
     }
 
     @Test
+    void drawsWithTheLibrariesThatAreLeft() throws Exception {
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        String c4 = draw("alice", "@startuml\n!include <C4/C4_Container>\nPerson(p, \"Buyer\")\nSystem(s, \"Shop\")\nRel(p, s, \"Buys\")\n@enduml");
+        assertTrue(c4.contains("Buyer") && c4.contains("Shop"), c4);
+        String aws = draw("alice", "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/Lambda>\nLambda(f, \"Resize\", \"node\")\n@enduml");
+        assertTrue(aws.contains("Resize"), aws);
+        String theme = draw("alice", "@startuml\n!theme cerulean\nA -> B : hello\n@enduml");
+        assertTrue(theme.contains("hello"), theme);
+        assertTrue(draw("alice", "listopeniconic").contains("<svg"));
+    }
+
+    /** They are not in the JAR because of their licenses. Only the diagram that needs one fails. */
+    @Test
+    void failsOnlyTheDiagramThatNeedsARemovedPart() throws Exception {
+        service = new PlantUmlService(2, 16, 10_000, PLENTY);
+        for (String source : new String[] {"@startditaa\n+--+\n|A |\n+--+\n@endditaa",
+                "@startuml\n!theme sunlust\nA -> B\n@enduml", "@startuml\n!include <adaml/adaml>\nA -> B\n@enduml"}) {
+            try {
+                System.out.println("removed part: " + draw("alice", source).replaceAll("<[^>]*>", " ").replaceAll("\\s+", " "));
+            } catch (PlantUmlService.PlantUmlRenderException e) {
+                System.out.println("removed part: " + e.getMessage());
+                assertFalse(e.getMessage().contains("cannot be started"), e.getMessage());
+            }
+            assertTrue(draw("alice", "A -> B : after " + source.length()).contains("after"));
+        }
+    }
+
+    @Test
+    void theAppCarriesTheLicensesAndNoCodeUnderTheGpl() throws Exception {
+        java.net.URL notices = getClass().getResource("/META-INF/THIRD-PARTY-NOTICES.txt");
+        String text = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(notices.toURI())), java.nio.charset.StandardCharsets.UTF_8);
+        for (String expected : new String[] {"Knut Sveidqvist", "Khan Academy", "Arnaud Roques", "\nd3-ease ", "\nlangium "}) {
+            assertTrue(text.contains(expected), expected);
+        }
+        for (String file : new String[] {"LICENSE.txt", "licenses/Apache-2.0.txt", "licenses/EPL-1.0.txt", "licenses/OFL-1.1.txt", "licenses/plantuml/stdlib-C4.txt"}) {
+            assertNotNull(getClass().getResource("/META-INF/" + file), file);
+        }
+        java.nio.file.Path jar = java.nio.file.Path.of(getClass().getResource("/plantuml/plantuml.jar").toURI());
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+            zip.stream().map(java.util.zip.ZipEntry::getName).forEach(name -> assertFalse(
+                    name.startsWith("org/") || name.contains("sunlust") || name.contains("stdlib/adaml") || name.endsWith("graphviz.dat"), name));
+            assertNotNull(zip.getEntry("net/sourceforge/plantuml/Run.class"));
+        }
+    }
+
+    @Test
     void keepsLayoutPragmaWrittenByUser() {
         String src = "@startuml\n!pragma layout elk\nA -> B\n@enduml";
         assertEquals(src, PlantUmlService.withSmetanaLayout(src));
