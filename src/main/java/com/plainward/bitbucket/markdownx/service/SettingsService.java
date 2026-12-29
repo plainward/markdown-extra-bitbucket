@@ -55,7 +55,8 @@ public class SettingsService {
     }
 
     public boolean isPlantUmlEnabled() {
-        return Boolean.TRUE.equals(getSettings().get("plantumlEnabled"));
+        return Boolean.TRUE.equals(transactionTemplate.execute((TransactionCallback<Boolean>) () ->
+                getBooleanSetting(pluginSettingsFactory.createGlobalSettings(), KEY_PLANTUML_ENABLED, true)));
     }
 
     public int getDrawingSeconds() {

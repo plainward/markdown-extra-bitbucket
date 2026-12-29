@@ -18,12 +18,13 @@ import static org.mockito.Mockito.*;
 class SettingsServiceTest {
 
     private final Map<String, Object> store = new HashMap<>();
+    private PluginSettings settings;
     private SettingsService service;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
-        PluginSettings settings = mock(PluginSettings.class);
+        settings = mock(PluginSettings.class);
         when(settings.get(anyString())).thenAnswer(inv -> store.get(inv.<String>getArgument(0)));
         when(settings.put(anyString(), any())).thenAnswer(inv -> store.put(inv.getArgument(0), inv.getArgument(1)));
 
@@ -56,6 +57,15 @@ class SettingsServiceTest {
         assertEquals(false, s.get("plantumlEnabled"));
         assertEquals(true, s.get("mermaidEnabled"));
         assertEquals("dark", s.get("mermaidTheme"));
+    }
+
+    @Test
+    void thePlantUmlSwitchIsReadAlone() {
+        assertTrue(service.isPlantUmlEnabled());
+        verify(settings, times(1)).get(anyString());
+        service.saveSettings(Map.of("plantumlEnabled", false));
+        assertFalse(service.isPlantUmlEnabled());
+        verify(settings, times(2)).get(anyString());
     }
 
     @Test

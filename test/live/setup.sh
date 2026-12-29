@@ -142,7 +142,20 @@ work=$(mktemp -d)
 git -C "$work" init -q -b main
 cp "$HERE/fixture/README.md" "$work/README.md"
 echo "no diagrams here" > "$work/plain.txt"
-git -C "$work" add README.md plain.txt
+cp "$HERE/fixture/shell.groovy" "$work/shell.groovy"
+git -C "$work" add README.md plain.txt shell.groovy
 git -C "$work" -c user.name=ci -c user.email=ci@example.com commit -qm "MarkdownX fixture"
 git -C "$work" push -q "http://admin:admin@${BB_URL#http://}/scm/test/test-markdown.git" main
+
+# A pull request with shell variables in its title and diff, and math in its description and comments
+git -C "$work" checkout -q -b shell-vars
+sed -i 's/curl -s /curl -sS /' "$work/shell.groovy"
+git -C "$work" -c user.name=ci -c user.email=ci@example.com commit -qam 'Use $PATH_X/$USER'
+git -C "$work" push -q "http://admin:admin@${BB_URL#http://}/scm/test/test-markdown.git" shell-vars
+api="$BB_URL/rest/api/1.0/projects/TEST/repos/test-markdown"
+post() { curl -sf -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "$2" "$api/$1" >/dev/null; }
+post pull-requests '{"title":"Use $PATH_X/$USER","description":"Description $a^2$","fromRef":{"id":"refs/heads/shell-vars"},"toRef":{"id":"refs/heads/main"}}'
+post pull-requests/1/comments '{"text":"Comment $b^2$ and `$CODE_A/$CODE_B`"}'
+post pull-requests/1/comments '{"text":"Inline comment $c^2$","anchor":{"line":2,"lineType":"ADDED","fileType":"TO","path":"shell.groovy","diffType":"EFFECTIVE"}}'
+post pull-requests/1/comments '{"text":"Suggestion $d^2$\n\n```suggestion\n    curl -sS -u \"$ADMIN_USR:$ADMIN_PSW\" \"$TARGET_URL/x?token=$UPM_TOKEN\"\n```","anchor":{"line":2,"lineType":"ADDED","fileType":"TO","path":"shell.groovy","diffType":"EFFECTIVE"}}'
 echo "::endgroup::"

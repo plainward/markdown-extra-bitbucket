@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.15] — 2026-12-28
+
+Same code as 1.0.14, built for Bitbucket 10 (`markdown-extra-1.0.15-bb10.jar`).
+
+## [1.0.14] — 2026-12-28
+
+For Bitbucket 8.19–9.x.
+
+### Fixed
+
+- Shell variables such as `"$ADMIN_USR:$ADMIN_PSW"` were shown as math in diffs, suggested changes, commits, titles and, on Bitbucket 10, in the file view. Inline `$…$` is now rendered only in Markdown: files, READMEs, descriptions and comments ([#2](https://github.com/plainward/markdown-extra-bitbucket/issues/2)).
+- A text that Bitbucket moved or edited while KaTeX was loading could be replaced by its old formula.
+
 ## [1.0.13] — 2026-12-27
 
 Same code as 1.0.12, built for Bitbucket 10 (`markdown-extra-1.0.13-bb10.jar`).

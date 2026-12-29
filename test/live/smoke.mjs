@@ -629,6 +629,65 @@ await check('no uncaught errors in the checks above', async () => {
   assert(ours.length === 0, ours.join('\n'));
 });
 
+// Issue #2: two shell variables on one line looked like a formula.
+const REPO = `${BB}/projects/TEST/repos/test-markdown`;
+const LOGIN = '"$ADMIN_USR:$ADMIN_PSW"';
+const sideBySide = async (p) => {
+  await p.locator('[data-testid=diff-options-dropdown-trigger]').click();
+  // In Safari, Bitbucket gives the items of this menu the role "radio".
+  await p.locator('[role=menuitemradio], [role=radio]').filter({ hasText: 'Side-by-side' }).click();
+  await p.waitForSelector('.diff-gutter.from-gutter', { timeout: 15000 });
+};
+const preview = async (p) => {
+  await p.locator('.pull-request-new-comment-editor').locator('input, .comment-editor-collapsed-trigger').first().click();
+  await p.locator('.pull-request-new-comment-editor .CodeMirror').click();
+  await p.keyboard.type('Preview $z^2$ and `' + LOGIN + '`');
+  await p.locator('.pull-request-new-comment-editor [data-testid=comment-enable-preview-button]').click();
+  await p.waitForSelector('.editor-preview code', { timeout: 15000 });
+};
+// Where the variables must stay as they are: a selector and how many times at least.
+for (const [place, path, formulas, code, act] of [
+  ['file view', '/browse/shell.groovy', [], { 'pre.CodeMirror-line, td.diff-line, .cm-line': 1 }],
+  ['pull request diff', '/pull-requests/1/diff#shell.groovy', ['c^2', 'd^2'], { 'td.diff-line': 2, 'td.suggestion-line': 2 }],
+  ['side-by-side diff', '/pull-requests/1/diff#shell.groovy', ['c^2', 'd^2'], { 'td.diff-line': 2, 'td.suggestion-line': 2 }, sideBySide],
+  ['commit', '/commits/shell-vars#shell.groovy', [], { 'td.diff-line': 2 }],
+  ['pull request overview', '/pull-requests/1/overview', ['a^2', 'b^2', 'c^2', 'd^2'], { 'td.diff-line': 2, 'td.suggestion-line': 2 }],
+  ['comment preview', '/pull-requests/1/overview', ['a^2', 'b^2', 'c^2', 'd^2', 'z^2'], { '.editor-preview code': 1 }, preview],
+]) {
+  await check(`shell variables are not math, formulas in Markdown are: ${place}`, () => withFreshPage(async (p) => {
+    await p.goto(REPO + path);
+    const count = (selector) => p.evaluate(([s, login]) => [...document.querySelectorAll(s)].filter((e) => e.textContent.includes(login)).length, [selector, LOGIN]);
+    const first = path.startsWith('/browse') ? Object.keys(code)[0] : 'td.diff-line';
+    await p.waitForFunction((s) => [...document.querySelectorAll(s)].some((e) => /ARTIFACT_ID/.test(e.textContent) || /ADMIN_USR/.test(e.textContent)), first, { timeout: 30000 });
+    if (act) await act(p);
+    // A control formula, added after the code: when it is rendered, the app has seen the page and KaTeX is ready.
+    await p.evaluate(() => {
+      const el = document.createElement('div');
+      el.className = 'markup-content';
+      el.textContent = 'Control $q^2$';
+      document.body.appendChild(el);
+    });
+    const expected = [...formulas, 'q^2'].sort();
+    const found = () => p.evaluate(() => [...document.querySelectorAll('.markdownx-math-inline annotation')].map((e) => e.textContent).sort());
+    await p.waitForFunction((all) => {
+      const now = [...document.querySelectorAll('.markdownx-math-inline annotation')].map((e) => e.textContent);
+      return all.every((f) => now.includes(f));
+    }, expected, { timeout: 20000 }).catch(() => {});
+    await p.waitForTimeout(1000); // time for a formula that must not be there
+    assert(JSON.stringify(await found()) === JSON.stringify(expected), `formulas: ${JSON.stringify(await found())}`);
+    for (const [selector, least] of Object.entries(code)) {
+      const n = await count(selector);
+      assert(n >= least, `${selector}: ${LOGIN} found ${n} times, expected ${least}`);
+    }
+    if (path.startsWith('/commits')) {
+      assert(await p.locator('pre.commit-message').first().textContent().then((s) => s.includes('Use $PATH_X/$USER')), 'the commit message lost its dollar signs');
+    }
+    if (path.startsWith('/pull')) {
+      assert((await p.evaluate(() => document.body.innerText)).includes('Use $PATH_X/$USER'), 'the title lost its dollar signs');
+    }
+  }));
+}
+
 await check('a feature that is turned off stays off', () => withFreshPage(async (p) => {
   const set = (on) => http(SETTINGS, { method: 'PUT', headers: json(ADMIN), body: JSON.stringify({ mathEnabled: on }) });
   try {

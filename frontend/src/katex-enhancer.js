@@ -11,6 +11,26 @@ import { addSourceToggle } from './utils/source-toggle.js';
 
 const RETRY_AFTER_MS = 30000;
 
+// Where Bitbucket shows Markdown it has rendered: files and READMEs, descriptions and comments.
+// Everywhere else a dollar sign is just a dollar sign: file view, diffs, titles, commit messages.
+const RENDERED_MARKDOWN = '.markup-content, .rendered-markup, .markup-rendered, .readme-content, .commit-message-rendered, [data-testid="RenderedContent"]';
+// Code, also when it is shown inside Markdown, and what is already rendered. Bitbucket puts
+// the lines of a diff, and in Bitbucket 10 of a file, into table cells (.diff-line), not into <pre>.
+// The code of a suggested change is in table cells too (.suggestion-line), inside the comment.
+const NOT_MATH = 'code, pre, script, style, textarea, .diff-line, .suggestion-line, .CodeMirror, .cm-editor, .markdownx-math-inline, .markdownx-math-block, .katex, .markdownx-mermaid-diagram, .markdownx-plantuml-diagram, .markdownx-pending';
+
+/** The nearest one decides: a comment inside a diff is Markdown, a code line inside a comment is not. */
+function mayHoldMath(textNode) {
+  const place = textNode.parentElement && textNode.parentElement.closest(`${RENDERED_MARKDOWN}, ${NOT_MATH}`);
+  return !!place && !place.matches(NOT_MATH);
+}
+
+/** The outermost rendered Markdown in the container, so that no text is searched twice. */
+function markdownIn(container) {
+  if (container.closest(RENDERED_MARKDOWN)) return [container];
+  return [...container.querySelectorAll(RENDERED_MARKDOWN)].filter((el) => !el.parentElement.closest(RENDERED_MARKDOWN));
+}
+
 let katexLoading = null;
 const processedBlocks = new WeakSet();
 
@@ -70,24 +90,17 @@ export async function enhanceMath(container) {
     }
   }
 
-  // Process inline math: $...$ and $$...$$ (only in rendered text, not in code blocks)
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      // The cheap check first: after rendering, KaTeX alone leaves tens of thousands of text nodes.
-      if (!hasInlineMath(node.textContent)) return NodeFilter.FILTER_SKIP;
-      // Skip text inside code/pre/script/style elements and already-rendered blocks
-      const parent = node.parentElement;
-      if (parent && parent.closest('code, pre, script, style, textarea, .markdownx-math-inline, .markdownx-math-block, .katex, .markdownx-mermaid-diagram, .markdownx-plantuml-diagram, .markdownx-pending')) {
-        return NodeFilter.FILTER_REJECT;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-
+  // Process inline math: $...$ and $$...$$ (only in rendered Markdown, not in code)
   const textNodes = [];
-  let node;
-  while ((node = walker.nextNode())) {
-    textNodes.push(node);
+  for (const root of markdownIn(container)) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        // The cheap check first: after rendering, KaTeX alone leaves tens of thousands of text nodes.
+        return hasInlineMath(node.textContent) && mayHoldMath(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    let node;
+    while ((node = walker.nextNode())) textNodes.push(node);
   }
 
   if (textNodes.length === 0) return changed;
@@ -95,8 +108,10 @@ export async function enhanceMath(container) {
 
   for (const textNode of textNodes) {
     await breathe();
-    if (!textNode.isConnected) continue;
-    const parts = splitInlineMath(textNode.textContent);
+    // Bitbucket may have moved or edited the text while we waited, here and before replacing it.
+    if (!textNode.isConnected || !mayHoldMath(textNode)) continue;
+    const source = textNode.textContent;
+    const parts = splitInlineMath(source);
     if (!parts.some((part) => 'math' in part)) continue;
 
     const frag = document.createDocumentFragment();
@@ -123,7 +138,9 @@ export async function enhanceMath(container) {
         frag.appendChild(document.createTextNode(part.text));
       }
     }
-    if (textNode.isConnected) textNode.replaceWith(frag);
+    if (!textNode.isConnected || !mayHoldMath(textNode)) continue;
+    if (textNode.textContent === source) textNode.replaceWith(frag);
+    else changed = true;
   }
   return changed;
 }

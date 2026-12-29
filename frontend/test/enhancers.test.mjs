@@ -36,7 +36,7 @@ function page() {
     createTextNode: (textContent) => ({ textContent }),
     createTreeWalker: () => ({ nextNode: () => null }),
     head: { appendChild(el) { el.onload(); } },
-    body: { tagName: 'BODY' },
+    body: { tagName: 'BODY', closest: () => null },
     async fire(ms) {
       const timer = [...timers.keys()].find((key) => timers.get(key) === ms);
       assert.ok(timer, `missing ${ms}ms timer`);
@@ -65,7 +65,8 @@ for (const answer of [{}, null, { mathEnabled: true }, { ...switches, plantumlEn
     const { document } = env;
     const scans = [];
     document.body.querySelectorAll = (query) => {
-      scans.push(query.match(/language-(\w+)/)[1]);
+      const language = query.match(/language-(\w+)/);
+      if (language) scans.push(language[1]);
       return [];
     };
     let calls = 0;
@@ -123,7 +124,7 @@ test('removing one math code node does not stop the rest of the pass', async () 
   const removed = block(), next = block();
   let options;
   window.katex = { render(_, el, config) { options = config; } };
-  const rendering = plugin.enhanceMath({ querySelectorAll: () => [removed.code, next.code] });
+  const rendering = plugin.enhanceMath({ closest: () => ({}), querySelectorAll: () => [removed.code, next.code] });
   removed.code.parentElement = null;
   removed.pre.childNodes = [];
   await rendering;
@@ -178,6 +179,85 @@ test('Mermaid waits for the final iframe document, reveals stuck source and retr
   assert.equal(second.pre.style.display, 'block');
 });
 
+/** An element with these ancestors, the nearest first, as far as closest() and matches() can tell. */
+function inside(...ancestors) {
+  const list = (query) => query.split(',').map((s) => s.trim());
+  return {
+    closest(query) {
+      const found = ancestors.find((a) => list(query).includes(a));
+      return found ? { matches: (q) => list(q).includes(found) } : null;
+    },
+  };
+}
+
+/** A container inside rendered Markdown, without fenced blocks. */
+const MARKDOWN = { closest: () => ({}), querySelectorAll: () => [] };
+
+const SHELL = 'curl -s -u "$ADMIN_USR:$ADMIN_PSW" "$TARGET_URL/rest/plugins/1.0/?token=$UPM_TOKEN"';
+for (const [place, ancestors, text, formulas] of [
+  ['a diff or the file view of Bitbucket 10', ['.diff-line', '.file-content'], SHELL, 0],
+  ['the file view of Bitbucket 8 and 9', ['pre', '.CodeMirror', '.file-content'], SHELL, 0],
+  ['a title', [], 'Use $PATH_X/$USER', 0],
+  ['code lines inside a comment', ['.diff-line', '.rendered-markup'], SHELL, 0],
+  ['code inside Markdown', ['code', '.markup-content'], '$A_X/$B', 0],
+  ['a Markdown file', ['.markup-content', '.file-content'], 'Area $a^2 + b^2$ here', 1],
+  ['a comment or a description', ['.rendered-markup'], 'Area $a^2 + b^2$ here', 1],
+  ['a suggested change inside a comment', ['.suggestion-line', '.rendered-markup'], SHELL, 0],
+  ['a comment inside a diff', ['.rendered-markup', '.diff-line', '.file-content'], 'Area $a^2 + b^2$ here', 1],
+]) {
+  test(`inline math in ${place}: ${formulas}`, async () => {
+    const env = page();
+    let renders = 0;
+    env.window.katex = { render() { renders++; } };
+    const node = { isConnected: true, parentElement: inside(...ancestors), textContent: text, replaceWith() {} };
+    env.document.createTreeWalker = (_, __, filter) => {
+      const accepted = filter.acceptNode(node) === env.NodeFilter.FILTER_ACCEPT ? [node] : [];
+      return { nextNode: () => accepted.shift() };
+    };
+    await env.plugin.enhanceMath(MARKDOWN);
+    assert.equal(renders, formulas);
+  });
+}
+
+test('only rendered Markdown is searched for inline math, and nothing twice', async () => {
+  const { plugin, document } = page();
+  const outer = { parentElement: { closest: () => null } };
+  const nested = { parentElement: { closest: () => outer } };
+  const walked = [];
+  document.createTreeWalker = (root) => { walked.push(root); return { nextNode: () => null }; };
+  document.body.querySelectorAll = (query) => query.includes('language-math') ? [] : [outer, nested];
+  await plugin.enhanceMath(document.body);
+  assert.deepEqual(walked, [outer]);
+});
+
+// Bitbucket may move or edit a text while KaTeX is loading or while its formulas are being rendered.
+for (const moment of ['loading', 'rendering']) {
+  for (const change of ['moved into code', 'edited', 'left alone']) {
+    test(`inline math: a text ${change} while ${moment}`, async () => {
+      const env = page();
+      let replaced = 0, done = false;
+      const node = {
+        isConnected: true, parentElement: inside('.markup-content'), textContent: 'Area $a$ here',
+        replaceWith() { replaced++; },
+      };
+      const disturb = () => {
+        if (done) return;
+        done = true;
+        if (change === 'moved into code') node.parentElement = inside('.diff-line', '.file-content');
+        if (change === 'edited') node.textContent = 'Cost $5';
+      };
+      env.window.katex = { render() { if (moment === 'rendering') disturb(); } };
+      env.document.head.appendChild = (el) => { if (moment === 'loading') disturb(); el.onload(); };
+      env.document.createTreeWalker = () => { const nodes = [node]; return { nextNode: () => nodes.shift() }; };
+      const again = await env.plugin.enhanceMath(MARKDOWN);
+      assert.ok(done);
+      assert.equal(replaced, change === 'left alone' ? 1 : 0);
+      // An edited text is not announced by the observer, so it needs another pass.
+      assert.equal(again, change === 'edited' && moment === 'rendering');
+    });
+  }
+}
+
 for (const count of [1, 2000]) {
   test(`KaTeX yields between formulas in ${count} text node(s)`, async () => {
     const env = page();
@@ -200,7 +280,7 @@ for (const count of [1, 2000]) {
       },
     };
     const nodes = Array.from({ length: count }, () => ({
-      isConnected: true, parentElement: { closest: () => null },
+      isConnected: true, parentElement: inside('.markup-content'),
       textContent: '$x$ '.repeat(2000 / count),
       replaceWith() { replacements++; },
     }));
@@ -208,7 +288,7 @@ for (const count of [1, 2000]) {
       const accepted = nodes.filter((n) => filter.acceptNode(n) === env.NodeFilter.FILTER_ACCEPT);
       return { nextNode: () => accepted.shift() };
     };
-    await plugin.enhanceMath({ querySelectorAll: () => [] });
+    await plugin.enhanceMath(MARKDOWN);
     assert.equal(renders, 2000);
     assert.equal(replacements, count);
     assert.ok(options.every((config) => config.trust === false));
