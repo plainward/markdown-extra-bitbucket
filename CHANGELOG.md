@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.17] — 2027-01-01
+
+Bitbucket Data Center 10.x build of 1.0.16 (`markdown-extra-1.0.17-bb10.jar`). Both builds include the same PlantUML rendering and cache improvements.
+
 ## [1.0.16] — 2027-01-01
 
 For Bitbucket Data Center 8.19–9.x (`markdown-extra-1.0.16.jar`).
