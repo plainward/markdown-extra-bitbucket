@@ -222,4 +222,134 @@ class RenderQueueTest {
         verify(process, never()).render(anyString());
         assertEquals(0, service.rendersOf("bob"));
     }
+
+    @Test
+    void aDiagramOfAPushWaitsForThePagesAndHasItsOwnTimeLimit() throws Exception {
+        Future<String> first = start(2);
+        Future<Boolean> push = callers.submit(() -> service.prepare("alice", "Push -> B", () -> true, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertThrows(TimeoutException.class, () -> push.get(500, MILLISECONDS));
+        verify(process, times(1)).render(anyString());
+        release.countDown();
+        first.get(2, SECONDS);
+        assertTrue(push.get(2, SECONDS));
+        verify(process, times(2)).render(anyString());
+        // Drawn already, so the page does not draw it again.
+        service.renderSvg("bob", "Push -> B", () -> true);
+        verify(process, times(2)).render(anyString());
+
+        DrawingTime time = (DrawingTime) field(service, "drawingTime").get(service);
+        time.add("push\0alice", SECONDS.toNanos(60));
+        assertFalse(service.prepare("alice", "Next -> B", () -> true, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertEquals(0, time.wait("alice", SECONDS.toNanos(60)), "the pages of the author still have their time");
+        service.renderSvg("alice", "Page -> B", () -> true, 60);
+    }
+
+    @Test
+    void aBrokenDiagramOfAPushDoesNotStopTheNextOne() throws Exception {
+        service = new PlantUmlService(1, 1, 10_000, process, 300_000);
+        when(process.render(anyString())).thenThrow(new PlantUmlProcess.FailedException("invalid")).thenReturn("<svg></svg>");
+        assertTrue(service.prepare("alice", "broken", () -> true, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertTrue(service.prepare("alice", "broken", () -> true, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertTrue(service.prepare("alice", "@@@format png", () -> true, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertTrue(service.prepare("alice", "A -> B", () -> true, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        verify(process, times(2)).render(anyString());
+    }
+
+    @Test
+    void aPageThatComesInTheLastMomentGoesFirst() throws Exception {
+        service = new PlantUmlService(2, 4, 10_000, process, 300_000);
+        when(process.render(anyString())).thenReturn("<svg></svg>");
+        CountDownLatch checked = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        // The last question before drawing holds the push up until the page is there.
+        Future<Boolean> push = callers.submit(() -> service.prepare("alice", "Push", () -> {
+            checked.countDown();
+            try {
+                return go.await(5, SECONDS);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertTrue(checked.await(2, SECONDS));
+        when(process.render(contains("Page"))).thenAnswer(call -> {
+            entered.countDown();
+            assertTrue(release.await(6, SECONDS));
+            return "<svg></svg>";
+        });
+        Future<String> page = submit("bob", "Page");
+        assertTrue(entered.await(2, SECONDS));
+        go.countDown();
+        assertThrows(TimeoutException.class, () -> push.get(600, MILLISECONDS));
+        verify(process, never()).render(contains("Push"));
+        release.countDown();
+        page.get(2, SECONDS);
+        assertTrue(push.get(2, SECONDS));
+        verify(process, times(1)).render(contains("Push"));
+    }
+
+    @Test
+    void thePagesMayKeepAPushWaitingOnlyForItsTime() throws Exception {
+        start(2);
+        assertFalse(service.prepare("alice", "Push", () -> true, 60, System.nanoTime() + MILLISECONDS.toNanos(300)));
+    }
+
+    @Test
+    void theSameDiagramIsDrawnOnceForEverybody() throws Exception {
+        Future<String> first = start(2);
+        Future<String> bob = submit("bob", "First");
+        Future<String> carol = submit("carol", "First");
+        await(() -> service.rendersOf("bob") == 1 && service.rendersOf("carol") == 1);
+        assertThrows(TimeoutException.class, () -> bob.get(300, MILLISECONDS));
+        // They wait outside of the queue, so the second worker is free.
+        assertTrue(submit("dave", "Other").get(2, SECONDS).contains("Other"));
+        release.countDown();
+        for (Future<String> f : java.util.List.of(first, bob, carol)) assertTrue(f.get(2, SECONDS).contains("First"));
+        verify(process, times(1)).render(contains("First"));
+        assertTrue(((Map<?, ?>) field(service, "drawing").get(service)).isEmpty());
+    }
+
+    @Test
+    void ifTheFirstReaderGivesUpTheNextOneDraws() throws Exception {
+        service = new PlantUmlService(2, 4, 10_000, process, 300_000);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(process.render(anyString())).thenAnswer(call -> {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown();
+                release.await();
+            }
+            return "<svg></svg>";
+        });
+        Future<String> first = submit("alice", "Same");
+        assertTrue(entered.await(2, SECONDS));
+        Future<String> second = submit("bob", "Same");
+        await(() -> service.rendersOf("bob") == 1);
+        assertThrows(TimeoutException.class, () -> second.get(200, MILLISECONDS));
+        first.cancel(true);
+        assertEquals("<svg></svg>", second.get(3, SECONDS));
+        assertEquals(2, calls.get());
+        assertTrue(((Map<?, ?>) field(service, "drawing").get(service)).isEmpty());
+    }
+
+    @Test
+    void aPageTakesOverTheDiagramOfAPush() throws Exception {
+        service = new PlantUmlService(2, 4, 10_000, process, 300_000);
+        when(process.render(anyString())).thenReturn("<svg></svg>");
+        CountDownLatch checked = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        Future<Boolean> push = callers.submit(() -> service.prepare("alice", "Same -> B", () -> {
+            checked.countDown();
+            try {
+                return go.await(5, SECONDS);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }, 60, System.nanoTime() + SECONDS.toNanos(5)));
+        assertTrue(checked.await(2, SECONDS));
+        Future<String> page = submit("bob", "Same");
+        await(() -> service.rendersOf("bob") == 1);
+        go.countDown();
+        assertEquals("<svg></svg>", page.get(2, SECONDS));
+        assertTrue(push.get(3, SECONDS));
+        verify(process, times(1)).render(anyString());
+    }
 }

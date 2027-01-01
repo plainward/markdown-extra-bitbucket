@@ -1,8 +1,11 @@
 package com.plainward.bitbucket.markdownx.service;
 
+import com.atlassian.bitbucket.server.StorageService;
 import com.atlassian.plugin.spring.scanner.annotation.export.ExportAsService;
+import com.atlassian.plugin.spring.scanner.annotation.imports.ComponentImport;
 import org.springframework.beans.factory.DisposableBean;
 
+import javax.inject.Inject;
 import javax.inject.Named;
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -25,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 
 @Named
 @ExportAsService
@@ -42,6 +46,13 @@ public class PlantUmlService implements DisposableBean {
     static final int MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
 
     static final int DRAWING_PERIOD_MINUTES = 5;
+
+    /** Not a part of any user name. */
+    private static final String PUSH = "push\0";
+    private static final long PREPARE_CHECK_MS = 200;
+    /** Diagrams that look different later: the date, a random number, the line of today in a Gantt chart. */
+    private static final Pattern CHANGING = Pattern.compile("%(?:date|now|random)|^[ \\t]*today\\b", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
+    private static final long CHANGING_MS = TimeUnit.MINUTES.toMillis(5);
 
     static final int MAX_FAILED_STARTS = 3;
     private static final int PAUSE_MINUTES = 5;
@@ -67,13 +78,25 @@ public class PlantUmlService implements DisposableBean {
     private final long retryMs;
     private final Set<FutureTask<String>> tasks = ConcurrentHashMap.newKeySet();
     private final Map<String, User> users = new ConcurrentHashMap<>();
+    /** The diagrams that are being drawn or wait for it. */
+    private final Map<String, CountDownLatch> drawing = new ConcurrentHashMap<>();
     private final Results results = new Results();
+    /** null: pictures are kept in memory only */
+    private final PictureStore store;
     private final DrawingTime drawingTime = new DrawingTime(TimeUnit.MINUTES.toNanos(DRAWING_PERIOD_MINUTES), System::nanoTime);
     private final AtomicInteger failedStarts = new AtomicInteger();
     private volatile long pausedUntil;
     private volatile long nextMemoryWarning = System.nanoTime();
 
-    public PlantUmlService() {
+    @Inject
+    public PlantUmlService(@ComponentImport StorageService storage) {
+        this(concurrentRenders(Runtime.getRuntime().availableProcessors()), MAX_QUEUED_RENDERS,
+                new PlantUmlProcess(RENDER_TIMEOUT_MS, MAX_OUTPUT_BYTES, new ServerMemory()), RENDER_TIMEOUT_MS, RETRY_MS,
+                new PictureStore(storage.getSharedHomeDir().resolve("markdownx").resolve("plantuml"), PlantUmlProcess::engineId));
+        store.start();
+    }
+
+    PlantUmlService() {
         this(concurrentRenders(Runtime.getRuntime().availableProcessors()), MAX_QUEUED_RENDERS, RENDER_TIMEOUT_MS, new ServerMemory());
     }
 
@@ -86,6 +109,11 @@ public class PlantUmlService implements DisposableBean {
     }
 
     PlantUmlService(int threads, int queueSize, long timeoutMs, PlantUmlProcess process, long retryMs) {
+        this(threads, queueSize, process, timeoutMs, retryMs, null);
+    }
+
+    PlantUmlService(int threads, int queueSize, PlantUmlProcess process, long timeoutMs, long retryMs, PictureStore store) {
+        this.store = store;
         this.retryMs = retryMs;
         this.process = process;
         // The longest a request waits in all: behind one other diagram and for its own.
@@ -111,26 +139,15 @@ public class PlantUmlService implements DisposableBean {
      * @param drawingSeconds how long this user's diagrams may be drawn in DRAWING_PERIOD_MINUTES; cached ones are free
      */
     public String renderSvg(String user, String source, BooleanSupplier enabled, int drawingSeconds) throws PlantUmlRenderException {
-        if (source == null || source.trim().isEmpty()) {
-            throw new PlantUmlRenderException("Empty PlantUML source");
-        }
-        if (source.length() > MAX_SOURCE_LENGTH) {
-            throw new PlantUmlRenderException("PlantUML source exceeds maximum length of " + MAX_SOURCE_LENGTH);
-        }
-
-        String wrappedSource = source.trim();
-        if (!wrappedSource.startsWith("@start")) {
-            wrappedSource = "@startuml\n" + wrappedSource + "\n@enduml";
-        }
-        final String finalSource = withSmetanaLayout(wrappedSource);
-        if (finalSource.contains(OTHER_FORMAT)) {
-            throw new PlantUmlRenderException("@@@format is not supported: diagrams are always drawn as SVG");
-        }
-
+        final String finalSource = toDraw(source);
         String svg = known(finalSource);
-        if (svg != null) {
-            return svg;
+        if (svg == null) {
+            svg = stored(finalSource);
         }
+        return svg != null ? svg : draw(user, finalSource, enabled, drawingSeconds);
+    }
+
+    private String draw(String user, String finalSource, BooleanSupplier enabled, int drawingSeconds) throws PlantUmlRenderException {
         checkPause();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
         User who = acquire(user);
@@ -142,7 +159,19 @@ public class PlantUmlService implements DisposableBean {
             if (!who.turn.tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
                 throw new PlantUmlBusyException("Too many PlantUML diagrams at once, try again later");
             }
+            CountDownLatch mine = new CountDownLatch(1);
             try {
+                // Two people on the same page, or a page and a push: one draws and the others take
+                // the picture. If the first one gave up, the next one draws.
+                for (CountDownLatch other; (other = drawing.putIfAbsent(finalSource, mine)) != null; ) {
+                    if (!other.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                        throw new PlantUmlBusyException("PlantUML renderer is busy, try again later");
+                    }
+                    String svg = known(finalSource);
+                    if (svg != null) {
+                        return svg;
+                    }
+                }
                 long wait = drawingTime.wait(user, TimeUnit.SECONDS.toNanos(drawingSeconds));
                 if (wait > 0) {
                     throw new PlantUmlLimitException("Not drawn: your diagrams have used up their drawing time."
@@ -150,6 +179,8 @@ public class PlantUmlService implements DisposableBean {
                 }
                 return run(user, finalSource, enabled, deadline);
             } finally {
+                drawing.remove(finalSource, mine);
+                mine.countDown();
                 who.turn.release();
             }
         } catch (InterruptedException e) {
@@ -158,6 +189,79 @@ public class PlantUmlService implements DisposableBean {
         } finally {
             release(user);
         }
+    }
+
+    /** What PlantUML gets for a source; also the key of the picture. */
+    private static String toDraw(String source) throws PlantUmlRenderException {
+        if (source == null || source.trim().isEmpty()) {
+            throw new PlantUmlRenderException("Empty PlantUML source");
+        }
+        if (source.length() > MAX_SOURCE_LENGTH) {
+            throw new PlantUmlRenderException("PlantUML source exceeds maximum length of " + MAX_SOURCE_LENGTH);
+        }
+
+        String wrappedSource = source.trim();
+        if (!wrappedSource.startsWith("@start")) {
+            wrappedSource = "@startuml\n" + wrappedSource + "\n@enduml";
+        }
+        String finalSource = withSmetanaLayout(wrappedSource);
+        if (finalSource.contains(OTHER_FORMAT)) {
+            throw new PlantUmlRenderException("@@@format is not supported: diagrams are always drawn as SVG");
+        }
+        return finalSource;
+    }
+
+    /**
+     * Draws a diagram nobody is waiting for yet. Lets everyone who has a page open go first, and
+     * then rests as long as it has drawn, so that at least half of the time is left for Bitbucket.
+     *
+     * @param user whose push it is. Has the same limit as for pages, but counted separately: a push
+     *             must not take the drawing time from the pages of its author
+     * @param giveUp System.nanoTime() after which the diagrams of the push are left for later
+     * @return false if it is better to leave the other diagrams of the push for later
+     */
+    boolean prepare(String user, String source, BooleanSupplier enabled, int drawingSeconds, long giveUp) throws InterruptedException {
+        String finalSource;
+        try {
+            finalSource = toDraw(source);
+            if (isChanging(finalSource) || known(finalSource) != null || stored(finalSource) != null) {
+                return true;
+            }
+        } catch (PlantUmlRenderException e) {
+            // It cannot be drawn, now or at all. The page shows the reason; the next diagram may be fine.
+            return true;
+        }
+        while (System.nanoTime() - giveUp < 0) {
+            if (isPageWaiting()) {
+                Thread.sleep(PREPARE_CHECK_MS);
+                continue;
+            }
+            long start = System.nanoTime();
+            try {
+                draw(PUSH + user, finalSource, enabled, drawingSeconds);
+            } catch (PageFirstException e) {
+                continue;
+            } catch (PlantUmlBusyException | PlantUmlLimitException e) {
+                return false;
+            } catch (PlantUmlRenderException e) {
+                LOG.log(Level.FINE, "A diagram of a push is not drawn: {0}", e.getMessage());
+            }
+            if (Thread.interrupted()) {
+                throw new InterruptedException();
+            }
+            TimeUnit.NANOSECONDS.sleep(System.nanoTime() - start);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean isPageWaiting() {
+        for (String user : users.keySet()) {
+            if (!user.startsWith(PUSH)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void checkPause() throws PlantUmlRenderException {
@@ -255,7 +359,7 @@ public class PlantUmlService implements DisposableBean {
 
         synchronized Object get(String source) {
             Object result = entries.get(source);
-            if (result instanceof Failure && ((Failure) result).isOver()) {
+            if (result instanceof Passing && ((Passing) result).isOver()) {
                 entries.remove(source);
                 chars -= size(source, result);
                 return null;
@@ -278,11 +382,35 @@ public class PlantUmlService implements DisposableBean {
         }
 
         private static int size(String source, Object result) {
+            if (result instanceof Brief) {
+                return source.length() + ((Brief) result).svg.length();
+            }
             return source.length() + (result instanceof String ? ((String) result).length() : 200);
         }
     }
 
-    private static final class Failure {
+    private interface Passing {
+        boolean isOver();
+    }
+
+    /** A picture that is right only for a while. */
+    private static final class Brief implements Passing {
+        final String svg;
+        private final long nanos;
+        private final long since = System.nanoTime();
+
+        Brief(String svg, long nanos) {
+            this.svg = svg;
+            this.nanos = nanos;
+        }
+
+        @Override
+        public boolean isOver() {
+            return System.nanoTime() - since >= nanos;
+        }
+    }
+
+    private static final class Failure implements Passing {
         final String message;
         private final long retryNanos;
         private final long since = System.nanoTime();
@@ -293,7 +421,8 @@ public class PlantUmlService implements DisposableBean {
             this.retryNanos = retryNanos;
         }
 
-        boolean isOver() {
+        @Override
+        public boolean isOver() {
             return retryNanos > 0 && System.nanoTime() - since >= retryNanos;
         }
     }
@@ -327,11 +456,22 @@ public class PlantUmlService implements DisposableBean {
         if (drawn != null) {
             return drawn;
         }
+        // Asked last: a page may have come while the diagram of a push was on its way here.
+        if (user.startsWith(PUSH) && isPageWaiting()) {
+            throw new PageFirstException();
+        }
         long start = System.nanoTime();
         try {
             String svg = process.render(source);
             failedStarts.set(0);
-            results.put(source, svg);
+            if (isChanging(source)) {
+                results.put(source, new Brief(svg, TimeUnit.MILLISECONDS.toNanos(CHANGING_MS)));
+            } else {
+                results.put(source, svg);
+                if (store != null) {
+                    store.put(source, svg);
+                }
+            }
             return svg;
         } catch (PlantUmlProcess.FailedException e) {
             failedStarts.set(0);
@@ -373,7 +513,20 @@ public class PlantUmlService implements DisposableBean {
         if (known instanceof Failure) {
             throw new PlantUmlRenderException(((Failure) known).message);
         }
-        return (String) known;
+        return known instanceof Brief ? ((Brief) known).svg : (String) known;
+    }
+
+    /** The picture in the shared home, null if there is none. */
+    private String stored(String source) {
+        String svg = store == null || isChanging(source) ? null : store.get(source);
+        if (svg != null) {
+            results.put(source, svg);
+        }
+        return svg;
+    }
+
+    private static boolean isChanging(String source) {
+        return CHANGING.matcher(source).find();
     }
 
     private PlantUmlRenderException cannotStart(IOException e) {
@@ -394,6 +547,9 @@ public class PlantUmlService implements DisposableBean {
         // Cancelled, so this draws nothing, but it lets the requests go that wait for them.
         waiting.forEach(Runnable::run);
         process.close();
+        if (store != null) {
+            store.close();
+        }
     }
 
     private static final class RenderThreadFactory implements ThreadFactory {
@@ -421,6 +577,13 @@ public class PlantUmlService implements DisposableBean {
     public static class PlantUmlLimitException extends PlantUmlRenderException {
         public PlantUmlLimitException(String message) {
             super(message);
+        }
+    }
+
+    /** The diagram of a push gives way to a page. */
+    private static final class PageFirstException extends PlantUmlRenderException {
+        PageFirstException() {
+            super("A page goes first");
         }
     }
 

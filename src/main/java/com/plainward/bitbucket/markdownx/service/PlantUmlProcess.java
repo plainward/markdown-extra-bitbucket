@@ -7,6 +7,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -95,6 +96,18 @@ class PlantUmlProcess {
         this.timeoutMs = timeoutMs;
         this.maxOutputBytes = maxOutputBytes;
         this.memory = memory;
+    }
+
+    /** Changes with every other PlantUML in the app. */
+    static String engineId() {
+        try (InputStream in = PlantUmlProcess.class.getResourceAsStream(ENGINE)) {
+            if (in == null) {
+                throw new IOException(ENGINE + " is missing");
+            }
+            return PictureStore.hash(in);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     String render(String source) throws IOException, InterruptedException, FailedException {

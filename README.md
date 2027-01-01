@@ -21,13 +21,16 @@ Tested in the repository README and in the rendered view of a Markdown file. On 
 
 ## Installation
 
-1. Download the latest `markdown-extra-*.jar` from [Downloads](https://bitbucket.org/plainward/markdown-extra/downloads/).
-2. In Bitbucket: **Administration → Manage apps → Upload app**.
-3. Upload the JAR. That's it — all features are active.
+Choose the MarkdownX JAR for your Bitbucket Data Center version.
 
-Use `markdown-extra-<version>.jar` on Bitbucket 8.x/9.x and `markdown-extra-<version>-bb10.jar` on Bitbucket 10.x.
+| Bitbucket Data Center | GitHub release | Download |
+| --- | --- | --- |
+| 8.19–9.x | [1.0.16](https://github.com/plainward/markdown-extra-bitbucket/releases/tag/v1.0.16) | [markdown-extra-1.0.16.jar](https://github.com/plainward/markdown-extra-bitbucket/releases/download/v1.0.16/markdown-extra-1.0.16.jar) |
+| 10.x | [1.0.17](https://github.com/plainward/markdown-extra-bitbucket/releases/tag/v1.0.17) | [markdown-extra-1.0.17-bb10.jar](https://github.com/plainward/markdown-extra-bitbucket/releases/download/v1.0.17/markdown-extra-1.0.17-bb10.jar) |
 
-> **Bitbucket 10.x:** UPM only installs signed apps. Builds from the Atlassian Marketplace are signed by Atlassian; a JAR from Downloads is not, and upload fails with *"Signature check failed!"*. Install from the Marketplace, or on a test instance start Bitbucket with `-Datlassian.upm.signature.check.disabled=true`.
+In Bitbucket, open **Administration → Manage apps → Upload app** and select the JAR.
+
+> **Bitbucket 10.x** requires signed apps by default. The GitHub JARs are unsigned. If your instance requires a signature, use a signed build from Atlassian Marketplace.
 
 ## Usage
 
@@ -101,11 +104,12 @@ For Bitbucket 10.x use `docker-compose.10x.yml` and `deploy-plugin-10x.sh` (runs
 | LaTeX (KaTeX) | `frontend/src/katex-enhancer.js` |
 | MutationObserver | `frontend/src/utils/dom-observer.js` |
 
-Two non-obvious choices are worth calling out:
+How rendering works in Bitbucket
 
 - **Mermaid renders inside a hidden `<iframe>`, then mounts into a Shadow DOM.** Bitbucket loads different CSS bundles per page context (`filebrowser` vs `fileContent`), and the page CSS corrupts Mermaid's `getBBox()` text measurements if it renders in an offscreen container on the host page. An iframe gives it a clean document.
 - **Rendering is locked down against stored XSS.** Anyone who can push Markdown controls the diagram source, so Mermaid runs with `securityLevel: 'strict'`, KaTeX with `trust: false`, and both Mermaid and PlantUML SVG are passed through DOMPurify and shown in a shadow root. PlantUML runs in its `SANDBOX` security profile (no file or URL includes).
 - **PlantUML never runs inside Bitbucket.** A diagram of a few dozen characters can use up any amount of memory, so each one is drawn by a Java process of its own: 256 MB of heap, 10 seconds, an empty environment, at most two at a time and one per user. When such a process runs out of memory or time, only that diagram fails. New diagrams of one user may take 60 seconds in five minutes on each node; the administrator can set 10 to 600.
+- **PlantUML diagrams can be ready before you open a README.** After a push, merge or browser edit, MarkdownX renders up to 30 diagrams from up to 20 changed Markdown files in the background. Requests from readers take priority. Cluster nodes can reuse diagrams stored in `shared/markdownx/plantuml` across restarts. Diagrams that are missing from the cache render on demand.
 - **PlantUML needs free memory on the server.** A diagram is drawn only if there is room for it even when Bitbucket grows to its full size (`-Xmx`) at the same moment, plus 1 GB. For a Bitbucket with a 3 GB heap that is about 5 GB of free memory right after Bitbucket starts, and 4 GB for a 2 GB heap. Otherwise the page shows the source and the reason, and the settings page shows the numbers. The check needs Linux. Where the free memory cannot be determined, PlantUML does not draw.
 - **A reverse proxy must pass `Content-Length` on.** Requests that change something or draw a diagram are refused with 411 without it, because their size would be known only after reading them. Browsers always send it, and nginx and Apache pass it on by default.
 - **On servers with fewer than four processors one diagram is drawn at a time.** If several people keep it busy with slow diagrams, others may be asked to try again.

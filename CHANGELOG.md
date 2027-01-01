@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.16] — 2027-01-01
+
+For Bitbucket Data Center 8.19–9.x (`markdown-extra-1.0.16.jar`).
+
+### Added
+
+- MarkdownX prepares PlantUML diagrams in the background after a push, merge or browser edit. Each push can prepare up to 30 diagrams from 20 changed Markdown files of up to 1 MiB each. Requests from readers take priority. Other diagrams render on demand.
+- Cluster nodes can reuse rendered diagrams across restarts. The cache in `shared/markdownx/plantuml` holds about 256 MiB or 20,000 diagrams. Cleanup removes entries unused for 30 days. If the shared home is unavailable, MarkdownX can still render diagrams on demand.
+
+### Changed
+
+- Cached diagrams that use the current date, time, random values or a Gantt chart’s today marker expire after five minutes. MarkdownX renders them again on the next request.
+
 ## [1.0.15] — 2026-12-28
 
 Same code as 1.0.14, built for Bitbucket 10 (`markdown-extra-1.0.15-bb10.jar`).

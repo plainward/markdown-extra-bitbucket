@@ -140,7 +140,7 @@ class PlantUmlServiceTest {
                 int n = i;
                 results[i] = callers.submit(() -> {
                     start.await();
-                    return draw("user" + n, slow);
+                    return draw("user" + n, slow.replace("@enduml", "A -> B : " + n + "\n@enduml"));
                 });
             }
             start.countDown();
